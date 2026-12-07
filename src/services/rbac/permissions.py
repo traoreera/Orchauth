@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xcore.sdk import get_logger
 
 from ...models.rbac import MemberPermission, Permission
+from ..licensing import LicenseService
 from ...repositories.rbac import (
     MemberPermissionRepository,
     MemberRoleRepository,
@@ -51,12 +52,17 @@ class PermissionService:
         cache_key = f"xauth:perms:{user_id}:{tenant_id}"
 
         if self._cache and not scoped:
+            cached_permissions = None
             try:
                 cached = await self._cache.get(cache_key)
                 if cached:
-                    return json.loads(cached)
+                    cached_permissions = json.loads(cached)
             except Exception:
                 pass
+            if cached_permissions is not None:
+                return await LicenseService(self._session).licensed(
+                    cached_permissions, tenant_id
+                )
 
         member_repo = TenantMemberRepository(self._session)
         membership = await member_repo.get_membership(user_id, tenant_id)
@@ -104,7 +110,7 @@ class PermissionService:
             except Exception:
                 pass
 
-        return permissions
+        return await LicenseService(self._session).licensed(permissions, tenant_id)
 
     async def has_permission(
         self,
