@@ -13,6 +13,7 @@ code stable.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,8 +25,10 @@ from ..repositories.rbac import (
     PermissionRepository,
     RoleRepository,
 )
+from ..repositories.invite import InviteRepository
 from ..repositories.user import TenantMemberRepository, UserRepository
 from .audit import AuditService
+from .invite import InviteService
 from .rbac.members import MemberRoleService
 from .rbac.permissions import PermissionService
 from .rbac.roles import RoleService
@@ -79,6 +82,23 @@ def role_dict(r: Role) -> dict[str, Any]:
         "scope": "platform" if r.tenant_id is None else "organisation",
         "permissions": sorted(p.name for p in r.permissions),
     }
+
+
+def invite_dict(i: Any, *, with_token: bool = True) -> dict[str, Any]:
+    """Une invitation. Le jeton est donné aux administrateurs : sans e-mail (installation locale, sans SMTP) c'est le seul moyen
+    d'accepter l'invitation pour quelqu'un qui n'a pas encore reçu le lien. Il ne sort jamais d'une liste publique."""
+    expires = i.expires_at
+    if expires is not None and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    pending = bool(i.is_active and i.used_at is None and expires is not None and expires > datetime.now(tz=timezone.utc))
+    data = {
+        "id": str(i.id), "tenant_id": i.tenant_id, "email": i.email, "role_id": i.role_id,
+        "invited_by": i.invited_by, "expires_at": expires.isoformat() if expires else None,
+        "used_at": i.used_at.isoformat() if i.used_at else None, "pending": pending,
+    }
+    if with_token:
+        data["token"] = i.token
+    return data
 
 
 def _clean_text(value: Any, what: str, limit: int, *, required: bool) -> Optional[str]:
@@ -377,3 +397,38 @@ class IamService:
             return None
         user = await UserRepository(self._s).get(user_id)
         return {"user_id": user_id, "email": user.email, "username": user.username} if user else None
+
+    # ── Invitations (sans SMTP : l'administrateur voit le jeton) ──────────
+    async def invites(self, tenant_id: str, actor_id: str) -> list[dict[str, Any]]:
+        await self._require_manage(tenant_id, actor_id)
+        found = await InviteService(self._s).list_invites(tenant_id)
+        return [invite_dict(i) for i in sorted(found, key=lambda i: str(i.expires_at), reverse=True)]
+
+    async def invite_create(
+        self, tenant_id: str, actor_id: str, email: Any, role_id: Any = None, expires_hours: Any = 72
+    ) -> dict[str, Any]:
+        """Crée une invitation. Même règle que la route REST (`POST /invites/`) : un administrateur de l'organisation, le rôle
+        validé pour CETTE organisation (`InviteService._validate_role_for_tenant`). Pas d'e-mail envoyé ici."""
+        await self._require_manage(tenant_id, actor_id)
+        mail = _clean_text(email, "L'adresse e-mail", 255, required=True).lower()
+        if "@" not in mail or mail.startswith("@") or mail.endswith("@"):
+            raise IamInvalid("L'adresse e-mail n'est pas valide")
+        if isinstance(expires_hours, bool) or not isinstance(expires_hours, int) or not 1 <= expires_hours <= 720:
+            raise IamInvalid("La durée de l'invitation est un nombre d'heures entre 1 et 720")
+        if role_id is not None and not isinstance(role_id, str):
+            raise IamInvalid("Le rôle est un identifiant de rôle")
+        invite = await InviteService(self._s).create_invite(tenant_id, actor_id, mail, role_id or None, expires_hours)
+        await self._s.flush()
+        return invite_dict(invite)
+
+    async def invite_revoke(self, tenant_id: str, actor_id: str, invite_id: Any) -> dict[str, Any]:
+        await self._require_manage(tenant_id, actor_id)
+        if not isinstance(invite_id, str) or not invite_id:
+            raise IamInvalid("L'invitation est un identifiant")
+        invite = await InviteRepository(self._s).get(invite_id)
+        if invite is None or invite.tenant_id != tenant_id:
+            raise IamNotFound("Invitation introuvable")
+        # Un administrateur révoque l'invitation d'un autre : la règle est l'organisation, pas l'auteur.
+        revoked = await InviteService(self._s).revoke_invite(invite_id, actor_id, privileged=True)
+        await self._s.flush()
+        return invite_dict(revoked)
