@@ -150,6 +150,8 @@ class IamService:
     # ── Autorité ──────────────────────────────────────────────
     async def authority(self, tenant_id: str, actor_id: str) -> Authority:
         membership = await TenantMemberRepository(self._s).get_membership(actor_id, tenant_id)
+        if membership is not None and not membership.user_tenant_status:
+            membership = None  # désactivé dans CETTE organisation : il n'y administre plus rien et n'y lit plus ses accès
         held = await self._perms.get_permissions_for_user(actor_id, tenant_id) if membership else []
         roles = await self._members.get_roles_for_user(actor_id, tenant_id) if membership else []
         return Authority(
