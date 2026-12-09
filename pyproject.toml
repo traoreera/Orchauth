@@ -5,10 +5,26 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=44.0.0",
+    "fastapi>=0.141.1,<1.0.0",
+    "geoip2>=4.8.0",
+    "jinja2>=3.1.0",
+    "passlib[argon2,bcrypt]>=1.7.4",
+    "pyotp>=2.9.0",
     "pydantic[email]>=2.13.4",
-    "python-jose>=3.5.0",
-    "xcore",
+    "python-jose[cryptography]>=3.5.0",
+    "qrcode[pil]>=8.0.0",
+    "sqlalchemy[asyncio]>=2.0.0,<3.0.0",
+    "xcoreruntime",
+]
+
+[dependency-groups]
+test = [
+    "aiosqlite>=0.20.0",
+    "httpx>=0.27.0",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
 ]
 
 [tool.uv.sources]
-xcore = { git = "https://www.github.com/traoreera/xcore.git" }
+xcoreruntime = { git = "https://www.github.com/traoreera/xcore.git" }

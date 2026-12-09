@@ -92,6 +92,22 @@ class IamCommands:
     async def _iam_member_remove(self, payload):
         return await self._iam(payload, lambda s, p: _none(s.member_remove(*self._who(p), p.get("user_id"))), name="member.remove")
 
+    @action("xauth.iam.invites")
+    async def _iam_invites(self, payload):
+        return await self._iam(payload, lambda s, p: _wrap("items", s.invites(*self._who(p))), name="invites")
+
+    @action("xauth.iam.invite.create")
+    async def _iam_invite_create(self, payload):
+        return await self._iam(
+            payload,
+            lambda s, p: _wrap("invite", s.invite_create(*self._who(p), p.get("email"), p.get("role_id"), p.get("expires_hours", 72))),
+            name="invite.create",
+        )
+
+    @action("xauth.iam.invite.revoke")
+    async def _iam_invite_revoke(self, payload):
+        return await self._iam(payload, lambda s, p: _wrap("invite", s.invite_revoke(*self._who(p), p.get("invite_id"))), name="invite.revoke")
+
     @action("xauth.iam.user")
     async def _iam_user(self, payload):
         return await self._iam(payload, lambda s, p: _wrap("user", s.user_summary(*self._who(p), p.get("user_id"))), name="user")
