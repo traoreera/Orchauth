@@ -43,11 +43,12 @@ class LoginRequest(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    # Optionnel : le navigateur web envoie le refresh via cookie HttpOnly.
+    refresh_token: str | None = None
 
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class SetupCreateRequest(BaseModel):
