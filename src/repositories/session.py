@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
 from ..models.session import Session
@@ -20,6 +20,14 @@ class SessionRepository(BaseRepository[Session]):
             .where(Session.is_revoked.is_(False))
         )
         return result.scalar_one_or_none()
+
+    async def consume(self, session: Session) -> bool:
+        """Ferme la session pour la remplacer (rotation) ; faux si une autre requête l'a fait entre la lecture et ici. C'est la base qui tranche, par une
+        écriture conditionnelle : deux requêtes simultanées lisaient toutes deux la session ouverte, et un seul jeton en ouvrait deux."""
+        result = await self.session.execute(
+            update(Session).where(Session.id == session.id).where(Session.is_revoked.is_(False)).values(is_revoked=True)
+        )
+        return result.rowcount == 1
 
     async def get_active_sessions_for_user(self, user_id: str) -> list[Session]:
         result = await self.session.execute(

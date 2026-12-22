@@ -1,7 +1,10 @@
 """Le parcours de session, là où il laissait passer quelque chose (tests/web.py : les vraies routes)."""
 
+import asyncio
+
 import pyotp
 
+from src.repositories.session import SessionRepository
 from tests.web import PASSWORD, add_user, login, web_host
 
 
@@ -43,3 +46,24 @@ async def test_an_account_with_a_second_factor_and_no_organisation_can_still_cre
         await login(h)
         assert (await h.client.post("/app/auth/refresh")).status_code == 200
         assert (await h.client.post("/app/auth/setup/create", json={"name": "x", "slug": "x"})).status_code == 200
+
+
+async def test_a_refresh_token_opens_one_session_even_when_it_is_played_twice_at_once(tmp_path, monkeypatch):
+    async with web_host(tmp_path) as h:
+        await add_user(h, tenants=("acme", "beta"))
+        both_read = asyncio.Barrier(2)
+        read = SessionRepository.get_by_refresh_token
+
+        async def together(self, hashed):  # les deux requêtes lisent la session encore ouverte, puis seulement écrivent
+            found = await read(self, hashed)
+            await both_read.wait()
+            return found
+
+        first = (await login(h, tenant_id="acme")).json()["refresh_token"]
+        pending = (await login(h)).json()["refresh_token"]
+        monkeypatch.setattr(SessionRepository, "get_by_refresh_token", together)
+        for route, body, refused in (("refresh", {"refresh_token": first}, 401), ("select-tenant", {"refresh_token": pending, "tenant_id": "beta"}, 400)):
+            answers = await asyncio.gather(*(h.client.post(f"/app/auth/{route}", json=body) for _ in range(2)))
+            assert sorted(r.status_code for r in answers) == [200, refused], route
+        async with h.db.session() as s:
+            assert len(await SessionRepository(s).get_active_sessions_for_user("alice")) == 2  # une par jeton, pas deux

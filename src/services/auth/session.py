@@ -52,8 +52,8 @@ class SessionService:
 
         await self._refuse_unproved_second_factor(session)
 
-        session.is_revoked = True
-        await self._session.flush()
+        if not await session_repo.consume(session):
+            raise ValueError("Invalid or expired refresh token")
 
         new_refresh_plain = self._token.create_refresh_token()
         new_refresh_hashed = self._token.hash_token(new_refresh_plain)

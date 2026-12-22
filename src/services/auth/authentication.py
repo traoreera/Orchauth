@@ -276,8 +276,8 @@ class AuthenticationService:
         new_refresh_plain = self._token.create_refresh_token()
         new_refresh_hashed = self._token.hash_token(new_refresh_plain)
 
-        session.is_revoked = True
-        await self._session.flush()
+        if not await session_repo.consume(session):
+            raise ValueError("Invalid or expired refresh token")
 
         new_session = Session.build(
             user_id=session.user_id,
