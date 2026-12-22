@@ -52,6 +52,16 @@ class SessionService:
 
         await self._refuse_unproved_second_factor(session)
 
+        if session.tenant_id is not None:
+            # Un membre désactivé DANS cette organisation ne renouvelle plus sa session ici (la connexion le refusait déjà) :
+            # sinon une session ouverte avant la désactivation reste valable tant qu'on la rafraîchit.
+            membership = await TenantMemberRepository(self._session).get_membership(session.user_id, session.tenant_id)
+            if membership is None or not membership.user_tenant_status:
+                session.is_revoked = True
+                await self._session.flush()
+                logger.warning("Refresh refused: user %s not active in tenant %s", session.user_id, session.tenant_id)
+                raise ValueError("Your account is desactivate on this organisation")
+
         if not await session_repo.consume(session):
             raise ValueError("Invalid or expired refresh token")
 
