@@ -142,6 +142,14 @@ def oauth_router(
         Auparavant, cette redirection était TOUJOURS `erp://...` en dur, quel
         que soit le client d'origine — un utilisateur web n'avait alors
         aucun moyen de récupérer sa session après connexion.
+
+        AUCUN cookie de session n'est posé ici (contrairement aux autres routes
+        qui ouvrent une session, voir utils/cookies.py). Le `state` n'est pas lié
+        au navigateur : suivre un lien de retour fabriqué par un tiers y
+        ouvrirait SA session, alors que le client, lui, vérifie `app_state`
+        avant d'adopter les jetons ; et le retour d'une application de bureau
+        laisserait une session dans le navigateur du système. Un client web
+        obtient ses cookies à son premier `/refresh`, avec le jeton reçu.
         """
         ip = get_client_ip(request)
         async with db.session() as session:

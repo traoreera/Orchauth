@@ -124,8 +124,14 @@ class SessionService:
             raise ValueError("Refresh token expired")
         return session
 
-    async def invalidate_all_sessions(self, user_id: str) -> None:
-        await SessionRepository(self._session).revoke_all_for_user(user_id=user_id)
-
-        if self._events:
-            await self._events.password_changed(user_id=user_id)
+    async def close_all(self, user_id: str) -> set[str]:
+        """Ferme toutes les sessions d'un compte, jetons d'accès compris (leur `jti` passe en liste noire : ils vivraient sinon jusqu'à leur
+        expiration). Rend les jetons de rafraîchissement (hachés) des sessions fermées. L'appelant valide la transaction."""
+        repo = SessionRepository(self._session)
+        sessions = await repo.get_active_sessions_for_user(user_id)
+        if self._cache:
+            for s in sessions:
+                if s.last_jti:
+                    await self._cache.set(f"{_JTI_BLACKLIST_PREFIX}{s.last_jti}", "1", ttl=self._token.access_expire * 60 + 30)
+        await repo.revoke_all_for_user(user_id)
+        return {s.refresh_token for s in sessions}

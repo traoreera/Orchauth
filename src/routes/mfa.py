@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, TYPE_CHECKING
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from xcore.kernel.api import AuthPayload, get_current_user
 
+from ..services.auth import AuthenticationService
 from ..services.mfa import MFAService
+from ..utils.http import get_client_ip
 from ..utils.rate_limit import RateLimiter
 
 if TYPE_CHECKING:
     from ..services.token import TokenService
+    from ..utils.cookies import SessionCookies
 
 
 class VerifyMFARequest(BaseModel):
@@ -31,7 +33,9 @@ class DisableMFARequest(BaseModel):
     code: str
 
 
-def mfa_router(db: Any, token_service: Optional[TokenService] = None, cache: Any = None) -> APIRouter:
+def mfa_router(
+    db: Any, token_service: Optional[TokenService] = None, cache: Any = None, cookies: Optional[SessionCookies] = None
+) -> APIRouter:
     router = APIRouter(prefix="/mfa", tags=["mfa"])
 
     _rl_verify_login = RateLimiter(cache, max_calls=5, period=60).for_route("mfa-verify-login")
@@ -41,53 +45,25 @@ def mfa_router(db: Any, token_service: Optional[TokenService] = None, cache: Any
     _rl_disable      = RateLimiter(cache, max_calls=5, period=60).for_route("mfa-disable")
 
     @router.post("/verify-login")
-    async def verify_mfa_login(body: MfaVerifyLoginRequest, _rl: None = Depends(_rl_verify_login)) -> Any:
-        if token_service is None:
+    async def verify_mfa_login(body: MfaVerifyLoginRequest, request: Request, _rl: None = Depends(_rl_verify_login)) -> Any:
+        """La même seconde étape que `POST /auth/verify-mfa`, par le même service ; seuls diffèrent les codes d'erreur, gardés pour ses clients :
+        401 pour un défi invalide, 400 pour un mauvais code."""
+        if token_service is None or cookies is None:
             raise HTTPException(status_code=503, detail="Service non configuré")
         try:
-            claims = token_service.verify_mfa_challenge_token(body.mfa_token)
+            token_service.verify_mfa_challenge_token(body.mfa_token)
         except ValueError as exc:
             raise HTTPException(status_code=401, detail=str(exc))
 
-        user_id = claims["sub"]
-        tenant_id = claims.get("tenant_id")
-
         async with db.session() as session:
-            svc = MFAService(session)
-            valid = await svc.verify_totp(user_id, body.code)
-            if not valid:
-                raise HTTPException(
-                    status_code=400, detail="Code TOTP invalide ou expiré"
+            try:
+                result = await AuthenticationService(session, token_service, cache=cache).verify_mfa_and_issue_token(
+                    mfa_token=body.mfa_token, totp_code=body.code, ip_address=get_client_ip(request)
                 )
-
-            from ..models.session import Session
-            from ..repositories.session import SessionRepository
-            access_token, jti = token_service.create_access_token(
-                user_id=user_id, tenant_id=tenant_id
-            )
-            refresh_plain = token_service.create_refresh_token()
-            refresh_hashed = token_service.hash_token(refresh_plain)
-
-            sess = Session(
-                user_id=user_id,
-                tenant_id=tenant_id,
-                refresh_token=refresh_hashed,
-                expires_at=datetime.now(tz=timezone.utc)
-                + timedelta(days=token_service._refresh_expire),
-                last_jti=jti,
-            )
-            await SessionRepository(session).save(sess)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Code TOTP invalide ou expiré")
             await session.commit()
-
-        return {
-            "access_token": access_token,
-            "refresh_token": refresh_plain,
-            "token_type": "bearer",
-            "user_id": user_id,
-            "tenant_id": tenant_id,
-            "mfa_required": False,
-            "tenants": None,
-        }
+        return cookies.opened(request, "/mfa/verify-login", result)
 
     @router.post("/setup")
     async def setup_totp(

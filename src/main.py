@@ -157,7 +157,7 @@ class Plugin(IPCCommands, IamCommands, AutoDispatchMixin, TrustedBase):
         )
         self.app.include_router(tenants_router(db, self._events))
         self.app.include_router(rbac_router(db, cache=cache))
-        self.app.include_router(mfa_router(db, self._token_service, cache=cache))
+        self.app.include_router(mfa_router(db, self._token_service, cache=cache, cookies=self._cookies))
         self.app.include_router(invites_router(db, self._email_service, self._events, plugin_caller=self.call_plugin))
         self.app.include_router(audit_router(db))
         self.app.include_router(
@@ -167,9 +167,9 @@ class Plugin(IPCCommands, IamCommands, AutoDispatchMixin, TrustedBase):
             )
         )
         self.app.include_router(password_router(db, cache, self._email_service, self._events))
-        self.app.include_router(sessions_router(db, self._token_service, cache=cache))
+        self.app.include_router(sessions_router(db, self._token_service, self._cookies, cache=cache))
         self.app.include_router(
-            account_router(db, self.call_plugin, event_bus=self.ctx.events, token_service=self._token_service)
+            account_router(db, self._token_service, self._cookies, event_bus=self.ctx.events, cache=cache)
         )
         self.app.include_router(notifications_router(db))
         self.app.include_router(admin_router(db, cache=cache, token_service=self._token_service))

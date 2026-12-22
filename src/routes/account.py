@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Optional,TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
 from xcore.kernel.api import AuthPayload, get_current_user
 
@@ -13,10 +13,11 @@ from ..services.auth.username import normalize_username
 from ..services.mfa import MFAService
 
 from ..services.events import XAuthEvents
-from ..services.auth.session import SessionService as Ss
+from ..services.auth.session import SessionService
 
 if TYPE_CHECKING:
     from ..services.token import TokenService
+    from ..utils.cookies import SessionCookies
     from xcore.kernel.events import EventBus as EB
 
 class ChangeUsernameRequest(BaseModel):
@@ -37,7 +38,9 @@ class ChangePasswordRequest(BaseModel):
     opt_code: str | None = None
 
 
-def account_router(db: Any, call_plugin:Callable, event_bus:Optional["EB"]=None, token_service:Optional["TokenService"]=None) -> APIRouter:
+def account_router(
+    db: Any, token_service: TokenService, cookies: SessionCookies, event_bus: Optional[EB] = None, cache: Any = None
+) -> APIRouter:
     router = APIRouter(prefix="/account", tags=["account"])
 
     @router.patch("/username", status_code=status.HTTP_200_OK)
@@ -111,6 +114,8 @@ def account_router(db: Any, call_plugin:Callable, event_bus:Optional["EB"]=None,
     @router.patch("/password", status_code=status.HTTP_200_OK)
     async def change_password(
         body: ChangePasswordRequest,
+        request: Request,
+        response: Response,
         user: AuthPayload = Depends(get_current_user),
     ) -> Any:
         async with db.session() as session:
@@ -136,25 +141,13 @@ def account_router(db: Any, call_plugin:Callable, event_bus:Optional["EB"]=None,
                 raise HTTPException(status_code=400, detail=str(exc))
 
             u.hashed_password = get_pwd_context().hash(body.new_password)
+            await session.flush()
+            # Le mot de passe et la fermeture des sessions se valident ENSEMBLE ; l'avis (`xauth.password.changed`, que xpulse relaie à l'utilisateur) ne
+            # part qu'ensuite : s'il échoue, les sessions de celui dont on se protège sont déjà fermées.
+            closed = await SessionService(session, token_service, cache=cache).close_all(user["sub"])
             await session.commit()
-
-            # send see notification for user
-            await call_plugin("XPulse", "xpulse.publish",{
-                "channels": ["notification"],
-                "user_id": u.id,
-                "text": "Votre mot de passe a été modifié avec succès./nVous serez déconnecté de toute vos sessions ouvertes pour des raisons de sécurité.",
-            })
-            # Ne jamais ré-ouvrir `session` comme context manager une seconde fois
-            # (elle est déjà dans le `async with db.session() as session:` englobant —
-            # un second `async with session as ss:` risque de la fermer prématurément
-            # avant que le commit ci-dessous ne persiste la révocation). On réutilise
-            # directement `session` et on commit explicitement après, car
-            # `revoke_all_for_user` ne fait qu'un `flush()`, jamais de commit.
-            await Ss(
-                session=session, events=XAuthEvents(bus=event_bus), token_service=token_service, cache=None
-            ).invalidate_all_sessions(user_id=u.id)
-            await session.commit()
-
-            return {"ok": True}
+        cookies.close_if_among(request, "/account/password", response, closed)
+        await XAuthEvents(bus=event_bus).password_changed(user_id=user["sub"])
+        return {"ok": True}
 
     return router
