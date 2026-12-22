@@ -69,6 +69,14 @@ class TenantMemberRepository(BaseRepository[TenantMember]):
         )
         return list(result.scalars().all())
 
+    async def get_active_memberships(self, user_id: str) -> list[TenantMember]:
+        """Les organisations où ce compte peut ENTRER. Aucune : il n'en a pas (à lui d'en créer ou d'en rejoindre une) ; membre partout désactivé : refusé."""
+        memberships = await self.get_memberships_for_user(user_id)
+        active = [m for m in memberships if m.user_tenant_status]
+        if memberships and not active:
+            raise ValueError("Your account is desactivate on this organisation")
+        return active
+
     async def get_members_of_tenant(self, tenant_id: str) -> list[TenantMember]:
         result = await self.session.execute(
             select(TenantMember)

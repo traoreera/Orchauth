@@ -271,7 +271,7 @@ class OAuthService:
         from ..repositories.tenant import TenantRepository
 
         member_repo = TenantMemberRepository(self._session)
-        memberships = await member_repo.get_memberships_for_user(user.id)
+        memberships = await member_repo.get_active_memberships(user.id)
 
         # tenant_id explicite fourni dans le state (ex: lien d'invite OAuth)
         forced_tenant_id: Optional[str] = state_data.get("tenant_id")

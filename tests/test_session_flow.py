@@ -3,7 +3,9 @@
 import asyncio
 
 import pyotp
+from sqlalchemy import update
 
+from src.models import TenantMember
 from src.repositories.session import SessionRepository
 from tests.web import PASSWORD, add_user, login, web_host
 
@@ -67,3 +69,22 @@ async def test_a_refresh_token_opens_one_session_even_when_it_is_played_twice_at
             assert sorted(r.status_code for r in answers) == [200, refused], route
         async with h.db.session() as s:
             assert len(await SessionRepository(s).get_active_sessions_for_user("alice")) == 2  # une par jeton, pas deux
+
+
+async def test_a_member_disabled_in_an_organisation_does_not_enter_it_by_another_door(tmp_path):
+    async with web_host(tmp_path) as h:
+        await add_user(h)
+        await add_user(h, "bob", tenants=("acme", "beta"))
+        async with h.db.session() as s:
+            await s.execute(update(TenantMember).where(TenantMember.tenant_id == "acme").values(user_tenant_status=False))
+        assert (await login(h, tenant_id="acme")).status_code == 401  # le seul cas qui était vérifié
+        assert (await login(h)).status_code == 401  # sa seule organisation : la connexion la choisit pour lui
+        r = (await login(h, "bob")).json()
+        assert r["tenant_id"] == "beta" and r["access_token"]  # il lui en reste une : il y entre directement
+        async with h.db.session() as s:
+            await s.execute(update(TenantMember).values(user_tenant_status=True))
+        pending = (await login(h, "bob")).json()
+        async with h.db.session() as s:
+            await s.execute(update(TenantMember).where(TenantMember.tenant_id == "acme").values(user_tenant_status=False))
+        body = {"refresh_token": pending["refresh_token"], "tenant_id": "acme"}
+        assert (await h.client.post("/app/auth/select-tenant", json=body)).status_code == 400

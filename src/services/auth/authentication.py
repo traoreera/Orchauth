@@ -74,7 +74,7 @@ class AuthenticationService:
         member_repo = TenantMemberRepository(self._session)
 
         if not tenant_id:
-            memberships = await member_repo.get_memberships_for_user(user.id)
+            memberships = await member_repo.get_active_memberships(user.id)
 
             if not memberships:
                 access_token, jti = self._token.create_access_token(
@@ -249,6 +249,8 @@ class AuthenticationService:
         membership = await member_repo.get_membership(session.user_id, tenant_id)
         if membership is None:
             raise ValueError("User is not a member of this tenant")
+        if not membership.user_tenant_status:
+            raise ValueError("Your account is desactivate on this organisation")
 
         if session.user.mfa_enabled:
             # `session.user` est déjà chargée en eager loading par
