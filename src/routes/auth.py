@@ -90,6 +90,7 @@ def auth_router(
                 await session.commit()
                 return cookies.opened(request, "/login", result)
             except ValueError as exc:
+                await session.commit()  # l'échec est inscrit au journal d'audit : sortir par une exception l'effacerait avec la transaction
                 raise HTTPException(status_code=401, detail=str(exc))
 
     @router.post("/refresh", response_model=TokenResponse)

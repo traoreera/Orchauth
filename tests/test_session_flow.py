@@ -3,9 +3,9 @@
 import asyncio
 
 import pyotp
-from sqlalchemy import update
+from sqlalchemy import select, update
 
-from src.models import TenantMember
+from src.models import AuditLog, TenantMember
 from src.repositories.session import SessionRepository
 from tests.web import PASSWORD, add_user, login, web_host
 
@@ -88,3 +88,11 @@ async def test_a_member_disabled_in_an_organisation_does_not_enter_it_by_another
             await s.execute(update(TenantMember).where(TenantMember.tenant_id == "acme").values(user_tenant_status=False))
         body = {"refresh_token": pending["refresh_token"], "tenant_id": "acme"}
         assert (await h.client.post("/app/auth/select-tenant", json=body)).status_code == 400
+
+
+async def test_a_refused_login_stays_in_the_audit_log(tmp_path):
+    async with web_host(tmp_path) as h:
+        await add_user(h)
+        assert (await h.client.post("/app/auth/login", json={"email": "alice@x.test", "password": "faux"})).status_code == 401
+        async with h.db.session() as s:
+            assert (await s.execute(select(AuditLog.action))).scalars().all() == ["login.failed"]
