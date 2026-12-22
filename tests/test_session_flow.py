@@ -1,5 +1,7 @@
 """Le parcours de session, là où il laissait passer quelque chose (tests/web.py : les vraies routes)."""
 
+import pyotp
+
 from tests.web import PASSWORD, add_user, login, web_host
 
 
@@ -17,3 +19,27 @@ async def test_resetting_the_password_works_and_closes_the_sessions_opened_with_
         assert (await login(h)).status_code == 401  # l'ancien mot de passe
         assert (await h.client.post("/app/auth/login", json={"email": "alice@x.test", "password": "Neuf-Passw0rd!2"})).status_code == 200
         assert (await h.client.post("/app/auth/password/reset", json={"token": "jeton", "new_password": PASSWORD})).status_code == 400  # un lien sert une fois
+
+
+async def test_a_password_alone_never_gives_access_to_an_account_with_a_second_factor(tmp_path):
+    secret = pyotp.random_base32()
+    async with web_host(tmp_path) as h:
+        await add_user(h, tenants=("acme", "beta"), mfa_enabled=True, mfa_secret=secret)
+        pending = (await login(h)).json()  # plusieurs organisations : un jeton de rafraîchissement, le temps de choisir
+        assert pending["access_token"] == "" and pending["tenants"]
+        token = {"refresh_token": pending["refresh_token"]}
+        for route, body, code in (("refresh", {}, 401), ("setup/create", {"name": "x", "slug": "x"}, 400), ("setup/join", {"invite_token": "x"}, 400)):
+            r = await h.client.post(f"/app/auth/{route}", json={**token, **body})
+            assert r.status_code == code and "authentification" in r.json()["detail"], (route, r.text)
+        # Le chemin prévu, lui, marche toujours : choisir, prouver le second facteur, puis rafraîchir.
+        challenge = (await h.client.post("/app/auth/select-tenant", json={**token, "tenant_id": "beta"})).json()
+        done = (await h.client.post("/app/auth/auth/verify-mfa", json={"mfa_token": challenge["mfa_token"], "code": pyotp.TOTP(secret).now()})).json()
+        assert (await h.client.post("/app/auth/refresh", json={"refresh_token": done["refresh_token"]})).status_code == 200
+
+
+async def test_an_account_with_a_second_factor_and_no_organisation_can_still_create_one(tmp_path):
+    async with web_host(tmp_path) as h:
+        await add_user(h, tenants=(), mfa_enabled=True, mfa_secret=pyotp.random_base32())
+        await login(h)
+        assert (await h.client.post("/app/auth/refresh")).status_code == 200
+        assert (await h.client.post("/app/auth/setup/create", json={"name": "x", "slug": "x"})).status_code == 200

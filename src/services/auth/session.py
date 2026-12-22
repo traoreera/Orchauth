@@ -8,6 +8,7 @@ from xcore.sdk import get_logger
 
 from ...models.session import Session
 from ...repositories.session import SessionRepository
+from ...repositories.user import TenantMemberRepository
 from ..audit import AuditService
 from ..events import XAuthEvents
 from ..token import TokenService
@@ -48,6 +49,8 @@ class SessionService:
             await self._session.flush()
             logger.warning("Refresh token expired for user %s", session.user_id)
             raise ValueError("Refresh token expired")
+
+        await self._refuse_unproved_second_factor(session)
 
         session.is_revoked = True
         await self._session.flush()
@@ -122,7 +125,17 @@ class SessionService:
             session.is_revoked = True
             await self._session.flush()
             raise ValueError("Refresh token expired")
+        await self._refuse_unproved_second_factor(session)
         return session
+
+    async def _refuse_unproved_second_factor(self, session: Session) -> None:
+        """Une session « en attente » (plusieurs organisations, choix à faire) naît du seul MOT DE PASSE : aucun jeton d'accès n'en est sorti (`last_jti`
+        vide). Pour un compte à double authentification, elle ne mène qu'à `select-tenant`, qui pose le défi ; la rafraîchir, ou créer une organisation
+        avec, donnait un jeton d'accès sans jamais demander le second facteur. Sans aucune organisation il n'y a pas de défi à passer : rien ne change."""
+        if session.last_jti is None and session.user.mfa_enabled:
+            if await TenantMemberRepository(self._session).get_memberships_for_user(session.user_id):
+                logger.warning("Refused: second factor not proved for user %s", session.user_id)
+                raise ValueError("Double authentification requise : choisissez votre organisation, puis donnez votre code")
 
     async def close_all(self, user_id: str) -> set[str]:
         """Ferme toutes les sessions d'un compte, jetons d'accès compris (leur `jti` passe en liste noire : ils vivraient sinon jusqu'à leur
