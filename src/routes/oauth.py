@@ -12,7 +12,7 @@ from xcore.kernel.api import AuthPayload, get_auth_backend, get_current_user
 from xcore.sdk import get_logger
 
 from ..providers.base import OAuthProvider
-from ..services.oauth import OAuthAccountExists, OAuthService
+from ..services.oauth import OAuthAccountExists, OAuthCancelled, OAuthService
 from ..services.token import TokenService
 from ..utils.http import get_client_ip
 
@@ -131,14 +131,16 @@ def oauth_router(
     async def callback(
         provider: str,
         request: Request,
-        code: str,
-        state: str,
+        state: str = "",
+        code: str | None = None,
+        error: str | None = None,
     ) -> Any:
         """
         Point d'entrée retour provider. Échange le code, crée/retrouve le user,
         redirige vers la cible négociée à l'étape /authorize — un deep-link
         desktop (`erp://oauth-callback`, par défaut) ou l'origine web du
         client si elle a été validée (voir `redirect` sur /authorize).
+        Un fournisseur revient SANS `code` quand la personne annule (`error=access_denied`) : elle retrouve son client, pas une page 422.
         Auparavant, cette redirection était TOUJOURS `erp://...` en dur, quel
         que soit le client d'origine — un utilisateur web n'avait alors
         aucun moyen de récupérer sa session après connexion.
@@ -155,17 +157,19 @@ def oauth_router(
         async with db.session() as session:
             svc = _svc(session)
             try:
-                result = await svc.handle_callback(provider, code, state, ip_address=ip)
+                result = await svc.handle_callback(provider, code, state, ip_address=ip, error=error)
                 await session.commit()
             except Exception as exc:
                 # Détail complet en log serveur — jamais renvoyé au client, qui ne
                 # reçoit qu'un code stable pour éviter toute fuite d'information via
                 # l'URL de redirection. Il revient au client qui a commencé la
                 # connexion ; sans `state` reconnu, il n'y a que le deep-link desktop.
-                logger.exception(
-                    "OAuth callback failed for provider=%s: %s", provider, exc
-                )
-                failure = {"error": "oauth_account_exists" if isinstance(exc, OAuthAccountExists) else "oauth_callback_failed"}
+                if isinstance(exc, OAuthCancelled):
+                    logger.info("OAuth cancelled by the user for provider=%s", provider)
+                else:
+                    logger.exception("OAuth callback failed for provider=%s: %s", provider, exc)
+                code_of = {OAuthAccountExists: "oauth_account_exists", OAuthCancelled: "oauth_cancelled"}
+                failure = {"error": code_of.get(type(exc), "oauth_callback_failed")}
                 target, app_state = svc.return_to
                 if app_state:
                     failure["app_state"] = app_state

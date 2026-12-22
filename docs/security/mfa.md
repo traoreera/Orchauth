@@ -65,6 +65,9 @@ POST /xauth/auth/verify-mfa
   }
 ```
 
+Un compte sans aucune organisation passe aussi par l'étape 2. La réponse porte alors `onboarding_required: true` : il lui reste à créer ou à rejoindre
+une organisation.
+
 Tant que l'étape 2 n'est pas complétée, l'`access_token` de l'étape 1 est vide — il ne permet aucun accès aux ressources.
 
 ---

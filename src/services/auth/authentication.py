@@ -97,6 +97,10 @@ class AuthenticationService:
         if not tenant_id:
             memberships = await member_repo.get_active_memberships(user.id)
 
+            if not memberships and user.mfa_enabled:
+                # Une session sans organisation en ouvre une (créer, rejoindre) : le second facteur se prouve avant, pas après.
+                return self._mfa_challenge(user.id, None)
+
             if not memberships:
                 access_token, jti = self._token.create_access_token(
                     user_id=user.id, tenant_id=None
@@ -186,19 +190,7 @@ class AuthenticationService:
         session_repo = SessionRepository(self._session)
 
         if user.mfa_enabled:
-            mfa_token = self._token.create_mfa_challenge_token(
-                user_id=user.id, tenant_id=tenant_id
-            )
-            return {
-                "access_token": "",
-                "refresh_token": "",
-                "mfa_token": mfa_token,
-                "token_type": "bearer",
-                "user_id": user.id,
-                "tenant_id": tenant_id,
-                "mfa_required": True,
-                "tenants": None,
-            }
+            return self._mfa_challenge(user.id, tenant_id)
 
         access_token, jti = self._token.create_access_token(
             user_id=user.id, tenant_id=tenant_id, email=user.email
@@ -244,6 +236,19 @@ class AuthenticationService:
             "tenants": None,
         }
 
+    def _mfa_challenge(self, user_id: str, tenant_id: Optional[str]) -> dict[str, Any]:
+        """Aucune session, aucun jeton utilisable : seulement de quoi présenter le code à `verify_mfa_and_issue_token`."""
+        return {
+            "access_token": "",
+            "refresh_token": "",
+            "mfa_token": self._token.create_mfa_challenge_token(user_id=user_id, tenant_id=tenant_id),
+            "token_type": "bearer",
+            "user_id": user_id,
+            "tenant_id": tenant_id,
+            "mfa_required": True,
+            "tenants": None,
+        }
+
     async def select_tenant(
         self,
         refresh_token: str,
@@ -266,18 +271,7 @@ class AuthenticationService:
             # évite volontairement `membership.user`, qui lazy-load et lève
             # MissingGreenlet en session async (TenantMemberRepository.get_membership
             # ne fait pas de selectinload sur .user).
-            mfa_token = self._token.create_mfa_challenge_token(user_id=session.user_id, tenant_id=tenant_id)
-            return {
-                "access_token": "",
-                "refresh_token": "",
-                "mfa_token": mfa_token,
-                "token_type": "bearer",
-                "user_id": session.user_id,
-                "tenant_id": tenant_id,
-                "mfa_required": True,
-                "tenants": None,
-            }
-            # TODO: document it for frontend api integration to update this verification elements
+            return self._mfa_challenge(session.user_id, tenant_id)
 
         access_token, jti = self._token.create_access_token(
             user_id=session.user_id, tenant_id=tenant_id, email=session.user.email
@@ -375,5 +369,6 @@ class AuthenticationService:
             "user_id": user_id,
             "tenant_id": tenant_id,
             "mfa_required": False,
+            "onboarding_required": not tenant_id,  # le défi ne nommait aucune organisation : il reste à en créer ou en rejoindre une
             "tenants": None,
         }

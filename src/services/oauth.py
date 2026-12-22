@@ -31,6 +31,10 @@ class OAuthAccountExists(ValueError):
     """Un compte porte déjà cette adresse, et le fournisseur ne garantit pas que la personne la possède."""
 
 
+class OAuthCancelled(ValueError):
+    """La personne a refusé, ou fait demi-tour, chez le fournisseur : rien n'a échoué."""
+
+
 class OAuthService:
     """
     Gère le flow OAuth2 complet : génération d'URL, callback, find-or-create user.
@@ -195,9 +199,10 @@ class OAuthService:
     async def handle_callback(
         self,
         provider_name: str,
-        code: str,
+        code: Optional[str],
         state: str,
         ip_address: Optional[str] = None,
+        error: Optional[str] = None,
     ) -> dict[str, Any]:
         # Vérifier et consommer le state CSRF
         state_key = f"{_STATE_KEY_PREFIX}{state}"
@@ -210,6 +215,10 @@ class OAuthService:
         if state_data.get("provider") != provider_name:
             raise ValueError("State OAuth : provider mismatch.")
         self.return_to = (state_data.get("redirect"), state_data.get("app_state"))
+        if not code:  # jugé APRÈS le state : on sait maintenant vers quel client revenir
+            if error == "access_denied":
+                raise OAuthCancelled("Connexion annulée chez le fournisseur.")
+            raise ValueError(f"Le fournisseur n'a rendu aucun code : {(error or 'sans raison')[:100]!r}")
 
         # Mode liaison — compléter directement sans créer de session
         link_user_id = state_data.get("link_user_id")
@@ -277,51 +286,29 @@ class OAuthService:
             user.hashed_password = None
             user.must_change_password = False
 
-        refresh_plain = self._token.create_refresh_token()
-        refresh_hashed = self._token.hash_token(refresh_plain)
-        session_repo = SessionRepository(self._session)
-
         # Vérifier les memberships — même logique que login()
         from ..repositories.user import TenantMemberRepository
         from ..repositories.tenant import TenantRepository
 
-        member_repo = TenantMemberRepository(self._session)
-        memberships = await member_repo.get_active_memberships(user.id)
+        memberships = await TenantMemberRepository(self._session).get_active_memberships(user.id)
 
         # tenant_id explicite fourni dans le state (ex : la page de connexion d'une organisation)
         forced_tenant_id: Optional[str] = state_data.get("tenant_id")
-        is_new = getattr(user, "_is_new", False)
+        common = {
+            "token_type": "bearer",
+            "user_id": user.id,
+            "provider": provider_name,
+            "is_new_user": getattr(user, "_is_new", False),
+            "post_login_redirect": state_data.get("redirect"),
+            "app_state": state_data.get("app_state"),
+        }
 
         # Seulement parmi SES organisations : `?tenant_id=` vient de l'adresse, que n'importe qui écrit. Le suivre sans regarder signait un jeton pour
         # l'organisation d'un autre, que tout ce qui se fie au claim `tenant_id` prenait pour argent comptant.
         if forced_tenant_id and any(m.tenant_id == forced_tenant_id for m in memberships):
             tenant_id: Optional[str] = forced_tenant_id
-        elif not memberships:
-            # Aucun tenant — demander au client de créer ou rejoindre
-            xauth_session = Session.build(
-                user_id=user.id,
-                refresh_token=refresh_hashed,
-                ip_address=ip_address,
-                expires_at=datetime.now(tz=timezone.utc)
-                + timedelta(days=self._token.refresh_expire),
-            )
-            await session_repo.save(xauth_session)
-            return {
-                "access_token": "",
-                "refresh_token": refresh_plain,
-                "token_type": "bearer",
-                "user_id": user.id,
-                "tenant_id": None,
-                "onboarding_required": True,
-                "provider": provider_name,
-                "is_new_user": is_new,
-                "post_login_redirect": state_data.get("redirect"),
-                "app_state": state_data.get("app_state"),
-            }
-        elif len(memberships) == 1:
-            tenant_id = memberships[0].tenant_id
-        else:
-            # Plusieurs tenants — retourner la liste
+        elif len(memberships) > 1:
+            # Plusieurs tenants — retourner la liste ; le second facteur se demande au choix (`select_tenant`)
             tenant_repo = TenantRepository(self._session)
             tenants = []
             for m in memberships:
@@ -333,85 +320,49 @@ class OAuthService:
                     "role_id": m.role_id,
                     "is_owner": m.is_owner,
                 })
-            xauth_session = Session.build(
-                user_id=user.id,
-                refresh_token=refresh_hashed,
-                ip_address=ip_address,
-                expires_at=datetime.now(tz=timezone.utc)
-                + timedelta(days=self._token.refresh_expire),
-            )
-            await session_repo.save(xauth_session)
-            return {
-                "access_token": "",
-                "refresh_token": refresh_plain,
-                "token_type": "bearer",
-                "user_id": user.id,
-                "tenant_id": None,
-                "tenants": tenants,
-                "provider": provider_name,
-                "is_new_user": is_new,
-                "post_login_redirect": state_data.get("redirect"),
-                "app_state": state_data.get("app_state"),
-            }
+            refresh_plain = await self._open_session(user.id, None, ip_address, last_jti=None)
+            return {**common, "access_token": "", "refresh_token": refresh_plain, "tenant_id": None, "tenants": tenants}
+        else:
+            tenant_id = memberships[0].tenant_id if memberships else None
 
-        # 1 tenant résolu — émettre l'access token, sauf compte MFA (voir
-        # authentication.py::login()/select_tenant(), même garde) : ce
-        # chemin OAuth n'appelait jamais select_tenant() et avait sa propre
-        # émission de tokens dupliquée, sans jamais vérifier
-        # `user.mfa_enabled` — un compte protégé par MFA en mot de passe
-        # restait entièrement ouvert via OAuth.
+        # Le second facteur, avec ou sans organisation : une session qui n'en a pas sert à en créer ou en rejoindre une. Aucune
+        # session n'est ouverte ici, `verify_mfa_and_issue_token` le fera.
         if user.mfa_enabled:
-            mfa_token = self._token.create_mfa_challenge_token(
-                user_id=user.id, tenant_id=tenant_id
-            )
-            xauth_session = Session.build(
-                user_id=user.id,
-                refresh_token=refresh_hashed,
-                ip_address=ip_address,
-                expires_at=datetime.now(tz=timezone.utc)
-                + timedelta(days=self._token.refresh_expire),
-            )
-            await session_repo.save(xauth_session)
             return {
+                **common,
                 "access_token": "",
                 "refresh_token": "",
-                "mfa_token": mfa_token,
-                "token_type": "bearer",
-                "user_id": user.id,
+                "mfa_token": self._token.create_mfa_challenge_token(user_id=user.id, tenant_id=tenant_id),
                 "tenant_id": tenant_id,
                 "mfa_required": True,
-                "provider": provider_name,
-                "is_new_user": is_new,
-                "post_login_redirect": state_data.get("redirect"),
-                "app_state": state_data.get("app_state"),
             }
 
-        access_jwt, jti = self._token.create_access_token(
-            user_id=user.id, tenant_id=tenant_id
-        )
-        xauth_session = Session.build(
-            user_id=user.id,
-            tenant_id=tenant_id,
-            refresh_token=refresh_hashed,
-            ip_address=ip_address,
-            expires_at=datetime.now(tz=timezone.utc)
-            + timedelta(days=self._token.refresh_expire),
-            last_jti=jti,
-        )
-        await session_repo.save(xauth_session)
-
+        # Sans organisation, un vrai jeton d'accès aussi, comme login() : le client n'adopte pas une session vide, et la personne
+        # n'atteignait jamais l'écran où créer ou rejoindre la sienne.
+        access_jwt, jti = self._token.create_access_token(user_id=user.id, tenant_id=tenant_id, email=user.email)
+        refresh_plain = await self._open_session(user.id, tenant_id, ip_address, last_jti=jti)
         return {
+            **common,
             "access_token": access_jwt,
             "refresh_token": refresh_plain,
-            "token_type": "bearer",
-            "user_id": user.id,
             "tenant_id": tenant_id,
-            "onboarding_required": False,
-            "provider": provider_name,
-            "is_new_user": is_new,
-            "post_login_redirect": state_data.get("redirect"),
-            "app_state": state_data.get("app_state"),
+            "onboarding_required": tenant_id is None,
         }
+
+    async def _open_session(self, user_id: str, tenant_id: Optional[str], ip_address: Optional[str], *, last_jti: Optional[str]) -> str:
+        """Écrit la session et rend son jeton de rafraîchissement, en clair."""
+        refresh_plain = self._token.create_refresh_token()
+        await SessionRepository(self._session).save(
+            Session.build(
+                user_id=user_id,
+                tenant_id=tenant_id,
+                refresh_token=self._token.hash_token(refresh_plain),
+                ip_address=ip_address,
+                expires_at=datetime.now(tz=timezone.utc) + timedelta(days=self._token.refresh_expire),
+                last_jti=last_jti,
+            )
+        )
+        return refresh_plain
 
     # ── Lier un provider à un user déjà authentifié ──────────────────────────
 

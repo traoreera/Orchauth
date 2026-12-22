@@ -8,7 +8,7 @@ import pyotp
 import pytest
 from sqlalchemy import select
 
-from src.models import User
+from src.models import Session, User
 from src.models.oauth import OAuthAccount
 from src.providers.base import OAuthUserInfo
 from src.providers.discord import DiscordProvider
@@ -43,12 +43,12 @@ def mount(h, provider):
     h.app.include_router(oauth_router(h.db, h.cache, h.tokens, {"p": provider}, web_redirect_origins=frozenset({DESK})), prefix="/app/auth")
 
 
-async def come_back(h, headers=None, **params):
-    """L'aller puis le retour du fournisseur ; rend l'adresse finale et ce qu'elle porte."""
+async def come_back(h, headers=None, answer=None, **params):
+    """L'aller puis le retour du fournisseur (`answer` : ce qu'il rend, un code par défaut) ; rend l'adresse finale et ce qu'elle porte."""
     r = await h.client.get("/app/auth/oauth/p/authorize", params={"redirect": BACK, "app_state": "nonce", **params}, headers=headers)
     assert r.status_code == 200, r.text
     state = parse_qs(urlsplit(r.json()["auth_url"]).query)["state"][0]
-    r = await h.client.get("/app/auth/oauth/p/callback", params={"code": "c", "state": state})
+    r = await h.client.get("/app/auth/oauth/p/callback", params={**({"code": "c"} if answer is None else answer), "state": state})
     target, _, query = r.headers["location"].rpartition("?")
     return target, {k: v[0] for k, v in parse_qs(query).items()}
 
@@ -96,7 +96,52 @@ async def test_one_links_an_unvouched_provider_from_one_s_own_session(tmp_path):
 async def test_an_unvouched_address_nobody_holds_still_creates_an_account(tmp_path):
     async with web_host(tmp_path) as h:
         mount(h, Provider())
-        assert (await come_back(h))[1]["onboarding"] == "true"
+        got = (await come_back(h))[1]
+        assert got["onboarding"] == "true"
+        # Un vrai jeton, sans organisation : le client refuse d'adopter une session vide, et l'accueil n'était jamais atteint.
+        assert (await h.client.get("/app/auth/me", headers=bearer(got["access_token"]))).json()["email"] == "alice@x.test"
+        assert "tenant_id" not in h.tokens.verify_access_token(got["access_token"])
+        r = await h.client.post("/app/auth/setup/create", json={"refresh_token": got["refresh_token"], "name": "x", "slug": "x"})
+        assert r.status_code == 200, r.text
+
+
+async def test_logging_out_cuts_the_token_a_provider_login_gave(tmp_path):
+    async with web_host(tmp_path) as h:
+        mount(h, Provider())
+        got = (await come_back(h))[1]
+        await h.client.post("/app/auth/logout", json={"refresh_token": got["refresh_token"]})
+        assert (await h.client.get("/app/auth/me", headers=bearer(got["access_token"]))).status_code == 401
+
+
+@pytest.mark.parametrize("tenants", [(), ("acme",)])
+async def test_a_provider_does_not_replace_the_second_factor(tmp_path, tenants):
+    secret = pyotp.random_base32()
+    async with web_host(tmp_path) as h:
+        await add_user(h, tenants=tenants, mfa_enabled=True, mfa_secret=secret)
+        provider = Provider()
+        provider.verified = True
+        mount(h, provider)
+        target, got = await come_back(h)
+        assert target == BACK and got["mfa_required"] == "true" and got["app_state"] == "nonce"
+        assert not {"access_token", "refresh_token", "onboarding"} & got.keys()  # vides : `parse_qs` ne les rend pas
+        async with h.db.session() as s:
+            assert (await s.execute(select(Session))).scalars().all() == []
+        r = await h.client.post("/app/auth/auth/verify-mfa", json={"mfa_token": got["mfa_token"], "code": pyotp.TOTP(secret).now()})
+        assert r.json()["access_token"] and r.json()["onboarding_required"] is (not tenants)
+
+
+async def test_cancelling_at_the_provider_comes_back_and_says_so(tmp_path):
+    async with web_host(tmp_path) as h:
+        await add_user(h)
+        mount(h, Provider())
+        token = bearer((await login(h)).json()["access_token"])
+        for error, code in (("access_denied", "oauth_cancelled"), ("server_error", "oauth_callback_failed"), (None, "oauth_callback_failed")):
+            for start in ({}, {"headers": token, "link_user_id": "me"}):  # se connecter, ou lier depuis Mon compte
+                target, got = await come_back(h, answer={"error": error} if error else {}, **start)
+                assert target == BACK and got == {"error": code, "app_state": "nonce"}
+        assert await links(h) == []
+        r = await h.client.get("/app/auth/oauth/p/callback", params={"error": "access_denied"})  # sans state reconnu, personne à qui revenir
+        assert r.headers["location"] == "erp://oauth-callback?error=oauth_callback_failed"
 
 
 async def test_a_failure_comes_back_to_whoever_started_not_to_the_desktop(tmp_path):

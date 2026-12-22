@@ -3,7 +3,7 @@
 import asyncio
 
 import pyotp
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from src.models import AuditLog, Session, TenantMember
 from src.providers.base import OAuthUserInfo
@@ -45,11 +45,31 @@ async def test_a_password_alone_never_gives_access_to_an_account_with_a_second_f
 
 
 async def test_an_account_with_a_second_factor_and_no_organisation_can_still_create_one(tmp_path):
+    """Son code d'abord : avec le seul mot de passe, il rejoignait ou créait une organisation sans qu'on le lui demande."""
+    secret = pyotp.random_base32()
     async with web_host(tmp_path) as h:
-        await add_user(h, tenants=(), mfa_enabled=True, mfa_secret=pyotp.random_base32())
-        await login(h)
+        await add_user(h, tenants=(), mfa_enabled=True, mfa_secret=secret)
+        challenge = (await login(h)).json()
+        assert challenge["mfa_required"] and (challenge["access_token"], challenge["refresh_token"]) == ("", "")
+        assert (await h.client.post("/app/auth/refresh")).status_code == 401  # aucune session ne s'est ouverte
+        done = (await h.client.post("/app/auth/auth/verify-mfa", json={"mfa_token": challenge["mfa_token"], "code": pyotp.TOTP(secret).now()})).json()
+        assert done["onboarding_required"] is True and done["tenant_id"] is None and done["access_token"]
         assert (await h.client.post("/app/auth/refresh")).status_code == 200
         assert (await h.client.post("/app/auth/setup/create", json={"name": "x", "slug": "x"})).status_code == 200
+        challenge = (await login(h)).json()  # il a maintenant son organisation : plus d'accueil après le code
+        done = (await h.client.post("/app/auth/auth/verify-mfa", json={"mfa_token": challenge["mfa_token"], "code": pyotp.TOTP(secret).now()})).json()
+        assert done["onboarding_required"] is False and done["tenant_id"]
+
+
+async def test_a_pending_session_of_an_account_with_a_second_factor_never_passes_without_organisation(tmp_path):
+    """Celles qu'un ancien serveur a laissées au retour d'un fournisseur (aucun jeton d'accès émis), et celles dont la dernière organisation a disparu."""
+    async with web_host(tmp_path) as h:
+        await add_user(h, tenants=("acme", "beta"), mfa_enabled=True, mfa_secret=pyotp.random_base32())
+        token = {"refresh_token": (await login(h)).json()["refresh_token"]}
+        async with h.db.session() as s:
+            await s.execute(delete(TenantMember))
+        assert (await h.client.post("/app/auth/refresh", json=token)).status_code == 401
+        assert (await h.client.post("/app/auth/setup/create", json={**token, "name": "x", "slug": "x"})).status_code == 400
 
 
 async def test_a_refresh_token_opens_one_session_even_when_it_is_played_twice_at_once(tmp_path, monkeypatch):
