@@ -12,7 +12,7 @@ framework_version: ">=2.0.0"
 # Qui peut appeler les actions d'xauth par IPC (l'hôte active `enforce_ipc`) : le moteur de DocTypes lit l'annuaire des membres d'une organisation
 # (`xauth.users.list.tenant`, voir src/xcore_doctype/directory.py), le plugin `iam` gère les accès par les actions `xauth.iam.*` (services/iam.py : xauth
 # juge l'acteur) et `hr` ferme le compte d'un employé qui part (app/hr/src/access.py). Pas de joker : un plugin qui veut lire l'annuaire ou les accès est nommé ici.
-allowed_callers: ["xcore-doctype", "iam", "hr", "xflow", "xlicense"]  # xflow : re-résout l'identité d'un travail différé (xauth.user.permissions) ; xlicense : juge qui peut voir/gérer la licence d'une organisation (xauth.tenant_access)
+allowed_callers: ["xcore-doctype", "iam", "hr", "xflow", "xlicense", "xpulse"]  # xflow : re-résout l'identité d'un travail différé (xauth.user.permissions) ; xlicense : juge qui peut voir/gérer la licence d'une organisation (xauth.tenant_access) ; xpulse : vérifie que le destinataire d'un message appartient à l'organisation de l'expéditeur (xauth.users.list.tenant)
 
 # ── Application ───────────────────────────────────────────────────────────────
 app:

@@ -311,7 +311,6 @@ class IPCCommands(AutoDispatchMixin):
         async with self._db.session() as sess:
             repo = TenantMemberRepository(sess)
             users = await repo.get_members_of_tenant(payload.tenant_id)
-            logger.info(f"users: {users}, tenant_id: {payload.tenant_id}")
         return ok(users=[{
             "id": user.user_id,
             "email":user.user.email 
