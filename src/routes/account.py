@@ -141,6 +141,7 @@ def account_router(
                 raise HTTPException(status_code=400, detail=str(exc))
 
             u.hashed_password = get_pwd_context().hash(body.new_password)
+            u.must_change_password = False  # il a choisi le sien : le provisoire n'existe plus
             await session.flush()
             # Le mot de passe et la fermeture des sessions se valident ENSEMBLE ; l'avis (`xauth.password.changed`, que xpulse relaie à l'utilisateur) ne
             # part qu'ensuite : s'il échoue, les sessions de celui dont on se protège sont déjà fermées.

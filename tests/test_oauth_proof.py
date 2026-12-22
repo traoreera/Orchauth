@@ -16,7 +16,7 @@ from src.providers.github import GitHubProvider
 from src.providers.google import GoogleProvider
 from src.providers.microsoft import MicrosoftProvider
 from src.routes.oauth import oauth_router
-from tests.web import add_user, login, web_host
+from tests.web import add_user, bearer, login, web_host
 
 DESK = "https://desk.test"
 BACK = f"{DESK}/desk/#/oauth"
@@ -161,3 +161,34 @@ async def test_the_second_factor_is_not_replaced_without_its_code(tmp_path):
         assert r.status_code == 409 and "code" in r.json()["detail"]
         async with h.db.session() as s:
             assert (await s.get(User, "alice")).mfa_secret == secret
+
+
+async def reset(h, token, password="Pris-Par-Admin1"):
+    return (await h.client.post("/app/auth/password/reset", json={"token": token, "new_password": password})).status_code
+
+
+async def test_entering_by_a_provider_erases_the_temporary_password(tmp_path):
+    """L'administrateur qui a créé le compte connaît ce mot de passe : il ne doit plus rien ouvrir, ni un jeton de changement pris avant."""
+    async with web_host(tmp_path) as h:
+        await add_user(h, must_change_password=True)
+        provider = Provider()
+        provider.verified = True
+        mount(h, provider)
+        taken = (await login(h)).json()["password_change_token"]
+        got = (await come_back(h))[1]
+        assert (await login(h)).status_code == 401
+        assert await reset(h, taken) == 400
+        r = await h.client.post("/app/auth/password/set", headers=bearer(got["access_token"]), json={"new_password": "Le-Mien-2026x"})
+        assert r.status_code == 200, r.text
+        assert (await h.client.post("/app/auth/login", json={"email": "alice@x.test", "password": "Le-Mien-2026x"})).json()["access_token"]
+        assert await reset(h, taken) == 400  # maintenant qu'un mot de passe existe, pas davantage
+
+
+async def test_an_ordinary_password_survives_a_provider_login(tmp_path):
+    async with web_host(tmp_path) as h:
+        await add_user(h)
+        provider = Provider()
+        provider.verified = True
+        mount(h, provider)
+        await come_back(h)
+        assert (await login(h)).json()["access_token"]

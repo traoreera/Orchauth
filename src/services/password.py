@@ -17,6 +17,7 @@ from .token import TokenService
 
 _RESET_KEY_PREFIX = "xauth:pwd_reset:"
 _RESET_TTL = 1800  # 30 minutes
+_CHANGE_MARK = "change:"  # devant l'identifiant : le jeton vient du mot de passe PROVISOIRE, pas d'un e-mail
 
 
 class PasswordService:
@@ -51,13 +52,14 @@ class PasswordService:
         return token
 
     async def create_change_token(self, user: Any) -> str:
-        """Le jeton du PREMIER changement (mot de passe provisoire) : le même que celui d'un « mot de passe oublié » — même
-        cache, même durée, même usage unique par `reset_password` —, mais remis à qui vient de PROUVER le mot de passe
-        provisoire, pas envoyé par courriel. Sans cache il n'y a nulle part où le tenir : la connexion est refusée."""
+        """Le jeton du PREMIER changement (mot de passe provisoire) : comme celui d'un « mot de passe oublié » — même cache, même
+        durée, même usage unique par `reset_password` —, mais remis à qui vient de PROUVER le mot de passe provisoire, pas
+        envoyé par courriel. L'administrateur qui a créé le compte le connaît aussi : ce jeton est donc marqué, et ne vaut
+        plus rien dès que le compte a cessé d'être provisoire. Sans cache il n'y a nulle part où le tenir : la connexion est refusée."""
         if self._cache is None:
             raise ValueError("Changement de mot de passe indisponible")
         token = secrets.token_urlsafe(48)
-        await self._cache.set(f"{_RESET_KEY_PREFIX}{token}", user.id, ttl=_RESET_TTL)
+        await self._cache.set(f"{_RESET_KEY_PREFIX}{token}", f"{_CHANGE_MARK}{user.id}", ttl=_RESET_TTL)
         return token
 
     async def reset_password(
@@ -71,9 +73,10 @@ class PasswordService:
     ) -> str:
         """Valide le token de reset, change le mot de passe, retourne l'email du user."""
         key = f"{_RESET_KEY_PREFIX}{token}"
-        user_id = await self._cache.get(key)
-        if user_id is None:
+        held = await self._cache.get(key)
+        if held is None:
             raise ValueError("Token invalide ou expiré.")
+        user_id = held.removeprefix(_CHANGE_MARK)
 
         _check_password_policy(new_password, min_length, require_uppercase, require_digit)
 
@@ -81,6 +84,8 @@ class PasswordService:
         user = await repo.get(user_id)
         if user is None or not user.is_active:
             raise ValueError("Utilisateur introuvable ou inactif.")
+        if held != user_id and not user.must_change_password:  # il a déjà choisi le sien, ou il est entré par un fournisseur externe
+            raise ValueError("Token invalide ou expiré.")
         if user.must_change_password and user.hashed_password and get_pwd_context().verify(new_password, user.hashed_password):
             # « Changer » pour le même : le mot de passe provisoire, connu de qui a créé le compte, resterait le sien.
             raise ValueError("Choisissez un mot de passe différent du mot de passe provisoire.")

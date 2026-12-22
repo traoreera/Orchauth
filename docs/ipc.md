@@ -164,6 +164,8 @@ ouvre un accès à un salarié sans attendre qu'il réponde à une invitation.
   **aucun jeton** et n'ouvre aucune session : la réponse porte `password_change_required: true` et un
   `password_change_token` à usage unique (30 min), à présenter à `POST /password/reset` avec le nouveau mot de passe —
   qui doit différer du provisoire. Il se connecte ensuite normalement.
+- S'il entre d'abord par un fournisseur externe qui garantit son adresse, le mot de passe provisoire est **effacé**, et un
+  `password_change_token` déjà remis ne vaut plus rien : il choisit le sien par `POST /password/set`.
 
 ---
 

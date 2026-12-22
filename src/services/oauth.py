@@ -270,6 +270,13 @@ class OAuthService:
         if not user.is_active:
             raise ValueError("Account is inactive")
 
+        if user.must_change_password:
+            # Entré par un fournisseur qui garantit son adresse, il n'a plus besoin du mot de passe PROVISOIRE, que l'administrateur
+            # qui l'a créé connaît : le garder lui laissait prendre ce compte plus tard, dans toutes ses organisations. Il choisira
+            # le sien par /password/set.
+            user.hashed_password = None
+            user.must_change_password = False
+
         refresh_plain = self._token.create_refresh_token()
         refresh_hashed = self._token.hash_token(refresh_plain)
         session_repo = SessionRepository(self._session)
