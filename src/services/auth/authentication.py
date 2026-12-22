@@ -16,6 +16,7 @@ from ..events import XAuthEvents
 from ..password import PasswordService
 from ..token import TokenService
 from .password import get_pwd_context
+from .session import SessionService
 
 logger = get_logger(__name__)
 
@@ -249,21 +250,8 @@ class AuthenticationService:
         tenant_id: str,
         ip_address: Optional[str] = None,
     ) -> dict[str, Any]:
-        hashed = self._token.hash_token(refresh_token)
         session_repo = SessionRepository(self._session)
-        session = await session_repo.get_by_refresh_token(hashed)
-
-        if session is None:
-            raise ValueError("Invalid or expired refresh token")
-
-        now = datetime.now(tz=timezone.utc)
-        expires = session.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if expires < now:
-            session.is_revoked = True
-            await self._session.flush()
-            raise ValueError("Refresh token expired")
+        session = await SessionService(self._session, self._token).open_session(refresh_token)
 
         member_repo = TenantMemberRepository(self._session)
         membership = await member_repo.get_membership(session.user_id, tenant_id)
@@ -353,12 +341,16 @@ class AuthenticationService:
         if not valid:
             raise ValueError("Code MFA invalide ou expiré")
 
+        # Le défi vit cinq minutes : le compte a pu être suspendu, ou le membre désactivé, depuis qu'il a été posé.
+        user = await UserRepository(self._session).get(user_id)
+        if user is None or not user.is_active:
+            raise ValueError("Account is inactive")
+        if tenant_id and await TenantMemberRepository(self._session).get_active_membership(user_id, tenant_id) is None:
+            raise ValueError("Your account is desactivate on this organisation")
+
         refresh_plain = self._token.create_refresh_token()
         refresh_hashed = self._token.hash_token(refresh_plain)
-        user = await UserRepository(self._session).get(user_id)
-        access_token, jti = self._token.create_access_token(
-            user_id=user_id, tenant_id=tenant_id, email=user.email if user else None
-        )
+        access_token, jti = self._token.create_access_token(user_id=user_id, tenant_id=tenant_id, email=user.email)
 
         session_repo = SessionRepository(self._session)
         if device_fingerprint:

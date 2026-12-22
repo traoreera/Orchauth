@@ -48,7 +48,11 @@ TTL       : access_expire_minutes * 60 + 30 secondes
 | `DELETE /auth/sessions/{id}` | Blacklist du `last_jti` de la session révoquée |
 | `DELETE /auth/sessions` | Blacklist de tous les `last_jti` actifs |
 | `PATCH /account/password`, `POST /password/reset` | Blacklist de tous les `last_jti` de l'utilisateur, toutes ses sessions fermées |
-| `PATCH /admin/users/{id}` avec `is_active: false` | Blacklist de tous les `last_jti` de l'utilisateur |
+| `PATCH /admin/users/{id}` avec `is_active: false` | Blacklist de tous les `last_jti` de l'utilisateur ; un compte suspendu n'a plus aucun jeton valable |
+
+Un renouvellement ferme la session qui portait le jeton d'accès précédent : la liste noire ne le connaît plus. Fermer TOUTES les sessions d'un compte
+(les trois dernières lignes) pose donc aussi `xauth:valid_after:{user_id}` : un jeton d'accès émis avant cette seconde est refusé. Après un simple
+`logout`, un jeton d'avant le dernier renouvellement vit encore jusqu'à son expiration (15 minutes par défaut).
 
 ---
 

@@ -7,9 +7,9 @@ from pydantic import BaseModel
 from xcore.kernel.api import AuthPayload
 from xcore.sdk import require_permission
 
-from ..repositories.session import SessionRepository
 from ..repositories.user import TenantMemberRepository, UserRepository
 from ..services.audit import AuditService
+from ..services.auth import SessionService
 from ._scope import is_platform_admin, payload_field
 
 
@@ -28,7 +28,7 @@ class UserPatchRequest(BaseModel):
     is_active: Optional[bool] = None
 
 
-def admin_router(db: Any, cache: Any = None, token_service: Any = None) -> APIRouter:
+def admin_router(db: Any, cache: Any, token_service: Any) -> APIRouter:
     router = APIRouter(prefix="/admin", tags=["admin"])
 
     @router.get("/users", response_model=List[UserAdminResponse])
@@ -104,13 +104,7 @@ def admin_router(db: Any, cache: Any = None, token_service: Any = None) -> APIRo
 
                 # Révoquer toutes les sessions si on désactive le compte
                 if not body.is_active:
-                    session_repo = SessionRepository(session)
-                    sessions = await session_repo.get_active_sessions_for_user(user_id)
-                    for s in sessions:
-                        if cache and s.last_jti and token_service:
-                            ttl = token_service.access_expire * 60 + 30
-                            await cache.set(f"xauth:jti_bl:{s.last_jti}", "1", ttl=ttl)
-                    await session_repo.revoke_all_for_user(user_id)
+                    await SessionService(session, token_service, cache=cache).close_all(user_id)
 
             if changed:
                 audit = AuditService(session)
