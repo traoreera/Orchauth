@@ -12,7 +12,7 @@ from xcore.kernel.api import AuthPayload, get_auth_backend, get_current_user
 from xcore.sdk import get_logger
 
 from ..providers.base import OAuthProvider
-from ..services.oauth import OAuthService
+from ..services.oauth import OAuthAccountExists, OAuthService
 from ..services.token import TokenService
 from ..utils.http import get_client_ip
 
@@ -159,16 +159,18 @@ def oauth_router(
                 await session.commit()
             except Exception as exc:
                 # Détail complet en log serveur — jamais renvoyé au client, qui ne
-                # reçoit qu'un message générique + code stable pour éviter toute
-                # fuite d'information via l'URL de redirection. La cible n'est pas
-                # récupérable ici (l'échec peut survenir avant la résolution du
-                # state) : repli sur le deep-link desktop, comme avant ce correctif.
+                # reçoit qu'un code stable pour éviter toute fuite d'information via
+                # l'URL de redirection. Il revient au client qui a commencé la
+                # connexion ; sans `state` reconnu, il n'y a que le deep-link desktop.
                 logger.exception(
                     "OAuth callback failed for provider=%s: %s", provider, exc
                 )
-                error = urllib.parse.quote("oauth_callback_failed", safe="")
+                failure = {"error": "oauth_account_exists" if isinstance(exc, OAuthAccountExists) else "oauth_callback_failed"}
+                target, app_state = svc.return_to
+                if app_state:
+                    failure["app_state"] = app_state
                 return RedirectResponse(
-                    _append_params(_DEFAULT_CALLBACK_REDIRECT, {"error": error}), status_code=302
+                    _append_params(target or _DEFAULT_CALLBACK_REDIRECT, failure), status_code=302
                 )
 
         # Mode liaison → <redirect ou erp://oauth-link>?success=true&...

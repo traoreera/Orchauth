@@ -27,6 +27,10 @@ _DEFAULT_REDIRECT = "erp://oauth-callback"
 _DEFAULT_LINK_REDIRECT = "erp://oauth-link"
 
 
+class OAuthAccountExists(ValueError):
+    """Un compte porte déjà cette adresse, et le fournisseur ne garantit pas que la personne la possède."""
+
+
 class OAuthService:
     """
     Gère le flow OAuth2 complet : génération d'URL, callback, find-or-create user.
@@ -59,6 +63,9 @@ class OAuthService:
         # fraîchement émis partait toujours vers un schéma que seule l'app
         # desktop sait intercepter.
         self._web_origins = web_origins
+        # La cible et le nonce du retour en cours, dès que son `state` est reconnu : un échec survenu ENSUITE revient ainsi au client
+        # qui a commencé la connexion, au lieu de partir vers l'application de bureau.
+        self.return_to: tuple[Optional[str], Optional[str]] = (None, None)
 
     # ── Providers registry ────────────────────────────────────────────────────
 
@@ -202,6 +209,7 @@ class OAuthService:
         state_data = json.loads(raw)
         if state_data.get("provider") != provider_name:
             raise ValueError("State OAuth : provider mismatch.")
+        self.return_to = (state_data.get("redirect"), state_data.get("app_state"))
 
         # Mode liaison — compléter directement sans créer de session
         link_user_id = state_data.get("link_user_id")
@@ -490,7 +498,11 @@ class OAuthService:
         # 2. Chercher un user existant par email
         user = await user_repo.get_by_email(info.email)
         if user:
-            # Lier ce provider au compte existant
+            # Lier ce provider au compte existant, seulement si le fournisseur garantit l'adresse : sinon, déclarer chez lui l'adresse
+            # d'un autre suffisait à entrer dans son compte. La personne se connecte d'abord ici, puis lie le fournisseur depuis son
+            # compte (mode liaison), où sa session fait la preuve.
+            if not info.email_verified:
+                raise OAuthAccountExists(f"{info.provider} ne garantit pas l'adresse d'un compte existant")
             new_account = OAuthAccount(
                 user_id=user.id,
                 provider=info.provider,

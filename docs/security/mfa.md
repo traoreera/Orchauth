@@ -8,6 +8,8 @@ XAuth implémente le MFA via TOTP (Time-based One-Time Password, RFC 6238), comp
 
 ### Étape 1 — Setup
 
+Refusé (409) quand la double authentification est déjà active : la désactiver d'abord, ce qui demande un code.
+
 ```
 POST /xauth/mfa/setup
 Authorization: Bearer <access_token>

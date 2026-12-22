@@ -49,6 +49,7 @@ class GoogleProvider(OAuthProvider):
             provider=self.name,
             provider_user_id=data["sub"],
             email=data["email"],
+            email_verified=data.get("email_verified") in (True, "true"),
             name=data.get("name"),
             avatar_url=data.get("picture"),
             raw=data,

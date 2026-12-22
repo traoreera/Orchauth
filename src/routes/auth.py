@@ -105,6 +105,7 @@ def auth_router(
                 await session.commit()
                 return cookies.opened(request, "/refresh", result, by_cookie=by_cookie)
             except ValueError as exc:
+                await session.commit()  # une session refusée ici (expirée, membre désactivé) est fermée pour de bon
                 raise HTTPException(status_code=401, detail=str(exc))
 
     @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

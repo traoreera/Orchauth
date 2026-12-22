@@ -64,6 +64,12 @@ GET /xauth/oauth/google/authorize
 
 Callback appelé par le provider après autorisation. Crée ou connecte l'utilisateur, retourne les tokens.
 
+Un compte existant n'est ouvert par son adresse que si le fournisseur GARANTIT cette adresse (Google `email_verified`, GitHub adresse
+vérifiée, Discord `verified` ; jamais Microsoft, dont l'adresse est écrite par l'administrateur de l'annuaire). Sinon le retour porte
+`error=oauth_account_exists` : la personne se connecte autrement, puis lie le fournisseur depuis son compte
+(`GET /{provider}/authorize?link_user_id=me&redirect=…`, avec sa session). Un fournisseur déjà lié continue d'ouvrir le compte.
+Un échec revient à la cible `redirect` de l'aller, avec `error` et `app_state`.
+
 Les nouveaux utilisateurs créés via OAuth sont automatiquement rattachés au tenant `default` avec le rôle `user`.
 
 **Réponse 200 :**

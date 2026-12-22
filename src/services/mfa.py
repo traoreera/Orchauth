@@ -13,6 +13,10 @@ logger = get_logger("xauth.mfa")
 from ..repositories.user import UserRepository
 
 
+class MFAAlreadyEnabled(Exception):
+    """La double authentification est active : en changer passe par sa désactivation, qui demande un code."""
+
+
 def _hash_backup_code(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
@@ -39,6 +43,9 @@ class MFAService:
         user = await repo.get(user_id)
         if user is None:
             raise ValueError("User not found")
+        if user.mfa_enabled:
+            # Remplacer le secret d'un compte protégé avec sa seule session revenait à retirer le second facteur sans le prouver.
+            raise MFAAlreadyEnabled("La double authentification est déjà active : désactivez-la d'abord avec un code.")
 
         secret = pyotp.random_base32()
         backup_codes_plain = self._generate_backup_codes()

@@ -105,7 +105,7 @@ class Provider:
         return {"access_token": "x"}
 
     async def get_user_info(self, token):
-        return OAuthUserInfo(provider="google", provider_user_id="g1", email="alice@x.test")
+        return OAuthUserInfo(provider="google", provider_user_id="g1", email="alice@x.test", email_verified=True)
 
     def get_auth_url(self, state):
         return state
