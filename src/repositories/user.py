@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from ..models.user import User, TenantMember
@@ -14,10 +14,16 @@ class UserRepository(BaseRepository[User]):
     model = User
 
     async def get_by_email(self, email: str) -> Optional[User]:
+        """Sans tenir compte de la casse : c'est la même boîte. Une base d'avant peut porter deux comptes qui ne diffèrent que par elle ; l'écriture
+        exacte passe alors d'abord, puis le plus ancien, pour que la réponse soit toujours la même."""
+        exact = email.strip()
         result = await self.session.execute(
-            select(User).where(User.email == email)
+            select(User)
+            .where(or_(User.email == exact, func.lower(User.email) == exact.lower()))
+            .order_by(case((User.email == exact, 0), else_=1), User.created_at, User.id)
+            .limit(1)
         )
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def get_by_username(self, username: str) -> Optional[User]:
         result = await self.session.execute(
@@ -26,13 +32,10 @@ class UserRepository(BaseRepository[User]):
         return result.scalar_one_or_none()
 
     async def get_by_identifier(self, identifier: str) -> Optional[User]:
-        """Pour la connexion : ce qui contient `@` est une adresse (comparée sans tenir compte de la casse), le reste un nom d'utilisateur."""
+        """Pour la connexion : ce qui contient `@` est une adresse, le reste un nom d'utilisateur."""
         ident = identifier.strip()
         if "@" in ident:
-            result = await self.session.execute(
-                select(User).where(func.lower(User.email) == ident.lower())
-            )
-            return result.scalars().first()
+            return await self.get_by_email(ident)
         return await self.get_by_username(ident)
 
     async def get_with_memberships(self, user_id: str) -> Optional[User]:

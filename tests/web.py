@@ -96,7 +96,10 @@ async def web_host(tmp_path, *, cookies=None, bus=None, access_minutes=10, refre
     register_auth_backend(XAuthBackend(tokens, db, cache))
     sent, bus = [], bus or Bus()
 
-    mail = SimpleNamespace(password=SimpleNamespace(queue=lambda **kw: sent.append(kw)))
+    async def reset(**kw):
+        sent.append(kw)
+
+    mail = SimpleNamespace(password=SimpleNamespace(queue=lambda **kw: sent.append(kw), reset=reset))
     plugin = APIRouter()
     plugin.include_router(auth_router(db, tokens, mail, jar, Events(), cache))
     plugin.include_router(mfa_router(db, tokens, cache=cache, cookies=jar))

@@ -73,12 +73,13 @@ def password_router(
         """
         async with db.session() as session:
             svc = _svc(session)
-            token = await svc.create_reset_token(body.email)
+            created = await svc.create_reset_token(body.email)
 
-        if token:
+        if created:
+            token, address = created
             await email_service.password.reset(
-                to=body.email,
-                username=body.email,
+                to=address,
+                username=address,
                 reset_token=token,
                 expires_minutes=30,
             )

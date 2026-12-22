@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from ..models.invite import Invite
 from .base import BaseRepository
@@ -28,7 +28,7 @@ class InviteRepository(BaseRepository[Invite]):
         """Invitations reçues par un email (pour l'user connecté)."""
         result = await self.session.execute(
             select(Invite)
-            .where(Invite.email == email)
+            .where(func.lower(Invite.email) == email.lower())
             .where(Invite.is_active == True)  # noqa: E712
             .where(Invite.used_at.is_(None))
         )

@@ -169,7 +169,7 @@ async def test_two_change_tokens_do_not_choose_twice(org, tokens):
     with pytest.raises(ValueError, match="invalide"):
         await passwords.reset_password(token=theirs, new_password="Pas-Le-Sien-2026")
     # Un « mot de passe oublié », lui, reste ouvert à tout compte : il est passé par son adresse.
-    await passwords.reset_password(token=await passwords.create_reset_token("fatou@exemple.ci"), new_password="Encore-Le-Mien-2026")
+    await passwords.reset_password(token=(await passwords.create_reset_token("fatou@exemple.ci"))[0], new_password="Encore-Le-Mien-2026")
 
 
 async def test_changing_it_from_the_account_page_is_choosing_it(tmp_path):

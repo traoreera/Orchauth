@@ -29,11 +29,12 @@ class PasswordService:
 
     # ── Forgot password ───────────────────────────────────────────────────────
 
-    async def create_reset_token(self, email: str) -> str | None:
+    async def create_reset_token(self, email: str) -> tuple[str, str] | None:
         """
         Génère un token de reset et le stocke en cache (TTL 30min).
-        Retourne le token si l'email existe, None sinon — mais l'appelant
-        ne doit PAS révéler cette distinction à l'utilisateur (anti-énumération).
+        Retourne (token, adresse DU COMPTE) si l'email existe, None sinon — mais l'appelant
+        ne doit PAS révéler cette distinction à l'utilisateur (anti-énumération). C'est à
+        l'adresse du compte que le lien s'envoie, pas à celle qui a été tapée.
         """
         repo = UserRepository(self._session)
         user = await repo.get_by_email(email)
@@ -47,9 +48,9 @@ class PasswordService:
             ttl=_RESET_TTL,
         )
         if self._events:
-            await self._events.password_reset_requested(email=email)
-        logger.info("Password reset token created for %s", email)
-        return token
+            await self._events.password_reset_requested(email=user.email)
+        logger.info("Password reset token created for %s", user.email)
+        return token, user.email
 
     async def create_change_token(self, user: Any) -> str:
         """Le jeton du PREMIER changement (mot de passe provisoire) : comme celui d'un « mot de passe oublié » — même cache, même
