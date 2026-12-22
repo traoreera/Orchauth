@@ -310,18 +310,20 @@ class IPCCommands(AutoDispatchMixin):
         from .repositories.user import TenantMemberRepository
         async with self._db.session() as sess:
             repo = TenantMemberRepository(sess)
-            users = await repo.get_members_of_tenant(payload.tenant_id)
+            members = await repo.get_members_of_tenant(payload.tenant_id)
+        # Tous, désactivés compris (leur nom figure encore sur les documents) : `active` dit à qui l'on peut écrire ou confier quelque chose.
         return ok(users=[{
-            "id": user.user_id,
-            "email":user.user.email 
-            }for user in users])
+            "id": m.user_id,
+            "email": m.user.email,
+            "active": bool(m.user_tenant_status and m.user.is_active),
+        } for m in members])
 
 
     @action("xauth.notify")
     async def _ipc_notify(self, payload):
         """Une notification (la cloche du Desk) pour des membres d'une organisation, à la demande d'un plugin de confiance (`allowed_callers`).
 
-        Seuls les membres de `tenant_id` reçoivent : un identifiant qui n'en est pas membre est ignoré en silence (on ne dit pas qui existe ailleurs). Le texte est
+        Seuls les membres ACTIFS de `tenant_id` reçoivent (un titre de document n'a rien à faire chez qui est parti) : un autre identifiant est ignoré en silence (on ne dit pas qui existe ailleurs). Le texte est
         celui de l'appelant, le lien n'est suivi par le Desk que s'il commence par `#/` ou `https://` (même règle que `routes/notifications.py`).
         """
         from .models.notification import Notification
@@ -344,7 +346,11 @@ class IPCCommands(AutoDispatchMixin):
             return error("type invalide", code="invalid")
         try:
             async with self._db.session() as sess:
-                members = {m.user_id for m in await TenantMemberRepository(sess).get_members_of_tenant(tenant_id)}
+                members = {
+                    m.user_id
+                    for m in await TenantMemberRepository(sess).get_members_of_tenant(tenant_id)
+                    if m.user_tenant_status and m.user.is_active
+                }
                 targets = [u for u in dict.fromkeys(users) if u in members]
                 repo = NotificationRepository(sess)
                 for user_id in targets:

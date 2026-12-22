@@ -29,5 +29,5 @@ async def test_listing_the_members_leaves_no_trace_of_them_in_the_log(tmp_path, 
         await add_user(h)
         with caplog.at_level(logging.DEBUG):
             r = await IPCCommands._ipc_list_tenant_users(SimpleNamespace(_db=h.db), {"tenant_id": "acme"})
-    assert r["users"] == [{"id": "alice", "email": "alice@x.test"}]
+    assert r["users"] == [{"id": "alice", "email": "alice@x.test", "active": True}]
     assert lines == []

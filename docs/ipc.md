@@ -157,6 +157,8 @@ ouvre un accès à un salarié sans attendre qu'il réponde à une invitation.
 
 - `actor_id` doit **administrer** l'organisation (propriétaire, rôle `tenant_admin`, ou administrateur de la plateforme) :
   xauth le juge, pas le plugin appelant. Sinon `code: forbidden`.
+- Comme pour toutes les actions `xauth.iam.*` : quand l'appel porte une identité (`principal`), `actor_id` doit être la sienne, sinon
+  `code: forbidden`. Un appel sans identité (`principal=None`) est cru sur parole : ne donnez `allowed_callers` qu'à un plugin de confiance.
 - Seulement pour une adresse qu'xauth **ne connaît pas**. Un compte qui existe ne reçoit jamais un mot de passe par cette
   porte (`code: invalid`) : il s'invite (`xauth.create_invite`).
 - Le mot de passe provisoire est rendu **une seule fois**, dans cette réponse. Il n'est ni journalisé ni émis en événement.
@@ -166,6 +168,14 @@ ouvre un accès à un salarié sans attendre qu'il réponde à une invitation.
   qui doit différer du provisoire. Il se connecte ensuite normalement.
 - S'il entre d'abord par un fournisseur externe qui garantit son adresse, le mot de passe provisoire est **effacé**, et un
   `password_change_token` déjà remis ne vaut plus rien : il choisit le sien par `POST /password/set`.
+
+---
+
+## `xauth.users.list.tenant` et `xauth.notify`
+
+`xauth.users.list.tenant` (`{ "tenant_id": "..." }`) rend `{ "users": [{ "id", "email", "active" }] }` : tous les membres, `active: false` pour un membre
+désactivé dans l'organisation ou un compte suspendu. `xauth.notify` ne prévient que les membres actifs ; les autres identifiants sont ignorés, et
+`sent` compte ceux qui ont reçu.
 
 ---
 
