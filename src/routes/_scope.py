@@ -35,6 +35,7 @@ async def require_tenant_admin(
     Avant, tout passait par le seul drapeau `is_owner`, posé à la création et jamais transférable : les grants du
     rôle `tenant_admin` n'ouvraient aucune porte et une organisation n'avait qu'un administrateur, définitif. Le
     propriétaire reste administrateur de droit (son rôle peut manquer : la seed le prévoit explicitement).
+    Un membre désactivé n'administre plus rien, propriétaire compris, même avec un jeton obtenu dans une autre organisation.
 
     Ce que cela ne donne pas : les permissions non délégables. `grant_permission_to_member` et
     `create_tenant_role` refusent tout ce qui n'est pas `tenant_grantable`, donc un administrateur
@@ -43,11 +44,11 @@ async def require_tenant_admin(
     if is_platform_admin(payload):
         return None
     user_id = payload_field(payload, "sub")
-    membership = await TenantMemberRepository(session).get_membership(user_id, tenant_id)
+    membership = await TenantMemberRepository(session).get_active_membership(user_id, tenant_id)
     if membership is None:
         raise HTTPException(
             status_code=403,
-            detail="Accès refusé : vous n'êtes pas membre de ce tenant",
+            detail="Accès refusé : vous n'êtes pas membre actif de ce tenant",
         )
     if membership.is_owner:
         return membership
@@ -72,7 +73,7 @@ async def require_tenant_scope(
     Vérifie que l'appelant a le droit d'agir sur CE tenant précis.
 
     - admin plateforme (admin:*) → accès total (bypass).
-    - sinon : doit être membre du tenant ; si owner_only, doit en être owner.
+    - sinon : doit être membre ACTIF du tenant ; si owner_only, doit en être owner.
 
     Empêche un tenant_admin du tenant A de toucher au tenant B.
     Retourne le TenantMember (ou None pour l'admin plateforme).
@@ -80,13 +81,11 @@ async def require_tenant_scope(
     if is_platform_admin(payload):
         return None
     user_id = payload_field(payload, "sub")
-    membership = await TenantMemberRepository(session).get_membership(
-        user_id, tenant_id
-    )
+    membership = await TenantMemberRepository(session).get_active_membership(user_id, tenant_id)
     if membership is None:
         raise HTTPException(
             status_code=403,
-            detail="Accès refusé : vous n'êtes pas membre de ce tenant",
+            detail="Accès refusé : vous n'êtes pas membre actif de ce tenant",
         )
     if owner_only and not membership.is_owner:
         raise HTTPException(

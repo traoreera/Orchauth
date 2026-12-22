@@ -77,9 +77,10 @@ class XAuthBackend:
                 from .repositories.user import TenantMemberRepository
                 if not tenant_id:
                     member_repo = TenantMemberRepository(session)
-                    memberships = await member_repo.get_memberships_for_user(user_id)
-                    if memberships:
-                        tenant_id = memberships[0].tenant_id
+                    # Une session ouverte sans organisation, qui vient d'accepter une invitation. Jamais celle où il est désactivé.
+                    active = [m for m in await member_repo.get_memberships_for_user(user_id) if m.user_tenant_status]
+                    if active:
+                        tenant_id = active[0].tenant_id
 
                 if tenant_id:
                     from .services.rbac import MemberRoleService, PermissionService

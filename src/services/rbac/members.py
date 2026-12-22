@@ -19,7 +19,7 @@ class MemberRoleService:
 
     async def get_roles_for_user(self, user_id: str, tenant_id: str) -> list[str]:
         member_repo = TenantMemberRepository(self._session)
-        membership = await member_repo.get_membership(user_id, tenant_id)
+        membership = await member_repo.get_active_membership(user_id, tenant_id)
         if membership is None:
             return []
 

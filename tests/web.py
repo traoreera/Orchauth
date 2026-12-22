@@ -14,12 +14,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import APIRouter, FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from xcore.kernel.api.auth import register_auth_backend, unregister_auth_backend
 
 from src.backend import XAuthBackend
-from src.models import Base, Tenant, TenantMember, User
-from src.routes import account_router, auth_router, mfa_router, password_router, sessions_router
+from src.models import Base, Permission, Role, Tenant, TenantMember, User
+from src.routes import account_router, auth_router, invites_router, mfa_router, password_router, rbac_router, sessions_router, tenants_router
 from src.services.auth import get_pwd_context
 from src.services.token import TokenService
 from src.utils.cookies import CookieSettings, SessionCookies
@@ -127,6 +128,38 @@ async def add_user(host, user_id="alice", tenants=("acme",), **fields):
 
 async def login(host, user_id="alice", **body):
     return await host.client.post(f"{host.prefix}/login", json={"email": f"{user_id}@x.test", "password": PASSWORD, **body})
+
+
+def bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+class Mute:
+    """Un service d'envoi qui ne dit rien."""
+
+    def __getattr__(self, name):
+        async def nothing(*a, **kw): ...
+
+        return nothing
+
+
+def mount_organisation(host, events=None):
+    """Les routes qui gèrent une organisation : invitations, membres, rôles."""
+    for router in (invites_router(host.db, SimpleNamespace(invite=Mute()), events), tenants_router(host.db), rbac_router(host.db, cache=host.cache)):
+        host.app.include_router(router, prefix=host.prefix)
+
+
+async def make_admin(host, user_id, tenant, grants=("invites:write", "invites:read")):
+    async with host.db.session() as s:
+        if await s.get(Role, "tenant_admin") is None:
+            s.add(Role(id="tenant_admin", name="tenant_admin", permissions=[Permission(name=g, active=True) for g in grants]))
+            await s.flush()
+        await s.execute(update(TenantMember).where(TenantMember.user_id == user_id, TenantMember.tenant_id == tenant).values(role_id="tenant_admin"))
+
+
+async def disable(host, user_id, tenant):
+    async with host.db.session() as s:
+        await s.execute(update(TenantMember).where(TenantMember.user_id == user_id, TenantMember.tenant_id == tenant).values(user_tenant_status=False))
 
 
 def set_cookies(response) -> dict[tuple[str, str], dict]:

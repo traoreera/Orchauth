@@ -63,6 +63,12 @@ class TenantMemberRepository(BaseRepository[TenantMember]):
         )
         return result.scalar_one_or_none()
 
+    async def get_active_membership(self, user_id: str, tenant_id: str) -> Optional[TenantMember]:
+        """L'appartenance qui DONNE des droits. Désactivée, elle ne vaut pas mieux qu'absente : tout ce qui juge un droit passe par ici ;
+        `get_membership` sert à gérer la fiche elle-même."""
+        membership = await self.get_membership(user_id, tenant_id)
+        return membership if membership is not None and membership.user_tenant_status else None
+
     async def get_memberships_for_user(self, user_id: str) -> list[TenantMember]:
         result = await self.session.execute(
             select(TenantMember).where(TenantMember.user_id == user_id)

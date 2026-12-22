@@ -201,7 +201,7 @@ class IPCCommands(AutoDispatchMixin):
             async with self._db.session() as session:
                 from .repositories.user import TenantMemberRepository
                 member_repo = TenantMemberRepository(session)
-                membership = await member_repo.get_membership(payload.user_id, payload.tenant_id)
+                membership = await member_repo.get_active_membership(payload.user_id, payload.tenant_id)
                 if membership is None:
                     return ok(has_access=False, can_manage=False)
                 # Gérer la licence et choisir les modules de SON organisation est une opération
@@ -371,6 +371,7 @@ class IPCCommands(AutoDispatchMixin):
     async def _ipc_user_status(self, payload):
 
         from .repositories.user import TenantMemberRepository
+        from .services.rbac import PermissionService
         async with self._db.session() as sess:
             user = await TenantMemberRepository(sess).user_tenant_status(
                 tenant_id= payload.tenant_id,
@@ -380,6 +381,8 @@ class IPCCommands(AutoDispatchMixin):
             if not user or "error" in user:
                 return error(str(user.get("error", "not working failed")) if user else "not working failed", code="not_found")
             await sess.commit()
+            # Ses droits sont gardés 5 minutes en cache, lus AVANT l'appartenance : sans cela ils lui survivraient.
+            await PermissionService(sess, cache=self._cache)._invalidate_cache(payload.user_id, payload.tenant_id)
             return ok(**user)
 
     @action("xauth.organisation.list.tenant")
