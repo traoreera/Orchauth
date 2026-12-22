@@ -273,11 +273,13 @@ class OAuthService:
         member_repo = TenantMemberRepository(self._session)
         memberships = await member_repo.get_active_memberships(user.id)
 
-        # tenant_id explicite fourni dans le state (ex: lien d'invite OAuth)
+        # tenant_id explicite fourni dans le state (ex : la page de connexion d'une organisation)
         forced_tenant_id: Optional[str] = state_data.get("tenant_id")
         is_new = getattr(user, "_is_new", False)
 
-        if forced_tenant_id:
+        # Seulement parmi SES organisations : `?tenant_id=` vient de l'adresse, que n'importe qui écrit. Le suivre sans regarder signait un jeton pour
+        # l'organisation d'un autre, que tout ce qui se fie au claim `tenant_id` prenait pour argent comptant.
+        if forced_tenant_id and any(m.tenant_id == forced_tenant_id for m in memberships):
             tenant_id: Optional[str] = forced_tenant_id
         elif not memberships:
             # Aucun tenant — demander au client de créer ou rejoindre

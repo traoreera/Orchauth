@@ -5,8 +5,10 @@ import asyncio
 import pyotp
 from sqlalchemy import select, update
 
-from src.models import AuditLog, TenantMember
+from src.models import AuditLog, Session, TenantMember
+from src.providers.base import OAuthUserInfo
 from src.repositories.session import SessionRepository
+from src.services.oauth import OAuthService
 from tests.web import PASSWORD, add_user, login, web_host
 
 
@@ -96,3 +98,31 @@ async def test_a_refused_login_stays_in_the_audit_log(tmp_path):
         assert (await h.client.post("/app/auth/login", json={"email": "alice@x.test", "password": "faux"})).status_code == 401
         async with h.db.session() as s:
             assert (await s.execute(select(AuditLog.action))).scalars().all() == ["login.failed"]
+
+
+class Provider:
+    async def exchange_code(self, code):
+        return {"access_token": "x"}
+
+    async def get_user_info(self, token):
+        return OAuthUserInfo(provider="google", provider_user_id="g1", email="alice@x.test")
+
+    def get_auth_url(self, state):
+        return state
+
+
+async def test_an_oauth_login_cannot_choose_an_organisation_it_does_not_belong_to(tmp_path):
+    async with web_host(tmp_path) as h:
+        await add_user(h)
+        await add_user(h, "bob", tenants=("beta",))
+
+        async def enter(tenant_id):
+            async with h.db.session() as s:
+                svc = OAuthService(s, h.tokens, h.cache, {"google": Provider()})
+                return await svc.handle_callback("google", "code", await svc.get_auth_url("google", tenant_id=tenant_id))
+
+        assert (await enter("acme"))["tenant_id"] == "acme"
+        r = await enter("beta")  # `?tenant_id=` vient de l'adresse : n'importe qui l'écrit
+        assert r["tenant_id"] == "acme" and h.tokens.verify_access_token(r["access_token"])["tenant_id"] == "acme"
+        async with h.db.session() as s:
+            assert set((await s.execute(select(Session.tenant_id))).scalars()) == {"acme"}
