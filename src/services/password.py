@@ -11,17 +11,20 @@ logger = get_logger("xauth.password")
 
 from ..repositories.user import UserRepository
 from .auth.password import _check_password_policy, get_pwd_context
+from .auth.session import SessionService
 from .events import XAuthEvents
+from .token import TokenService
 
 _RESET_KEY_PREFIX = "xauth:pwd_reset:"
 _RESET_TTL = 1800  # 30 minutes
 
 
 class PasswordService:
-    def __init__(self, session: AsyncSession, cache: Any, events: XAuthEvents | None = None) -> None:
+    def __init__(self, session: AsyncSession, cache: Any, events: XAuthEvents | None = None, token_service: TokenService | None = None) -> None:
         self._session = session
         self._cache = cache
         self._events = events
+        self._token = token_service
 
     # ── Forgot password ───────────────────────────────────────────────────────
 
@@ -71,6 +74,9 @@ class PasswordService:
 
         user.hashed_password = get_pwd_context().hash(new_password)
         await self._session.flush()
+        if self._token is not None:
+            # On réinitialise souvent parce qu'un autre s'est connecté : sa session ne doit pas survivre au nouveau mot de passe.
+            await SessionService(self._session, self._token, cache=self._cache).close_all(user.id)
 
         await self._cache.delete(key)
         if self._events:

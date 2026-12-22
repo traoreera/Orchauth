@@ -166,7 +166,7 @@ class Plugin(IPCCommands, IamCommands, AutoDispatchMixin, TrustedBase):
                 token_cipher=self._token_cipher, web_redirect_origins=web_redirect_origins,
             )
         )
-        self.app.include_router(password_router(db, cache, self._email_service, self._events))
+        self.app.include_router(password_router(db, cache, self._email_service, self._events, self._token_service))
         self.app.include_router(sessions_router(db, self._token_service, self._cookies, cache=cache))
         self.app.include_router(
             account_router(db, self._token_service, self._cookies, event_bus=self.ctx.events, cache=cache)

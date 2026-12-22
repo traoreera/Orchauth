@@ -100,7 +100,7 @@ async def web_host(tmp_path, *, cookies=None, bus=None, access_minutes=10, refre
     plugin.include_router(auth_router(db, tokens, mail, jar, Events(), cache))
     plugin.include_router(mfa_router(db, tokens, cache=cache, cookies=jar))
     plugin.include_router(sessions_router(db, tokens, jar, cache=cache))
-    plugin.include_router(password_router(db, cache, mail, None))
+    plugin.include_router(password_router(db, cache, mail, None, tokens))
     plugin.include_router(account_router(db, tokens, jar, event_bus=bus, cache=cache))
     app = FastAPI(root_path=root_path)
     app.include_router(plugin, prefix=prefix)
