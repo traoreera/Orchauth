@@ -13,7 +13,7 @@ from ..repositories.invite import InviteRepository
 from ..repositories.rbac import RoleRepository
 from ..repositories.user import UserRepository
 from ..repositories.tenant import TenantRepository
-from ..schemas.invite import AcceptInviteRequest, InviteCreate, InviteResponse
+from ..schemas.invite import AcceptInviteRequest, InviteCreate, InviteResponse, InviteWithToken
 from ._scope import is_platform_admin, require_tenant_admin, require_tenant_scope
 
 from xcore.sdk import get_logger
@@ -54,7 +54,7 @@ def invites_router(
         chosen = (answer or {}).get("interface")
         return chosen if chosen in ("web", "desktop", "both") else "web"
 
-    @router.post("/", response_model=InviteResponse, status_code=status.HTTP_201_CREATED)
+    @router.post("/", response_model=InviteWithToken, status_code=status.HTTP_201_CREATED)
     async def create_invite(
         body: InviteCreate,
         user: AuthPayload = Depends(require_permission("invites:write")),
@@ -105,15 +105,14 @@ def invites_router(
                     f"Invitation envoyée à {invite.email}",
                     {"event": "invite.created", "invite_id": str(invite.id), "email": invite.email})
 
-                # Notifier l'invité s'il a déjà un compte
+                # Notifier l'invité s'il a déjà un compte. Sans le jeton : un compte à cette adresse ne prouve pas qu'elle est la sienne, l'e-mail si.
                 user_repo = UserRepository(session)
                 invitee = await user_repo.get_by_email(invite.email)
                 if invitee:
                     await _notify(session, str(invitee.id),
                         f"Vous avez été invité à rejoindre {tenant_name}",
                         {"event": "invite.received", "invite_id": str(invite.id),
-                         "tenant_id": body.tenant_id, "tenant_name": tenant_name,
-                         "token": invite.token})
+                         "tenant_id": body.tenant_id, "tenant_name": tenant_name})
 
                 result = invite.__dict__.copy()
                 result["tenant_name"] = tenant_name
@@ -129,7 +128,7 @@ def invites_router(
     async def my_invites(
         user: AuthPayload = Depends(get_current_user),
     ) -> Any:
-        """Retourne les invitations en attente pour l'email de l'utilisateur connecté."""
+        """Retourne les invitations en attente pour l'email de l'utilisateur connecté, sans leur jeton : elles s'acceptent par le lien reçu."""
         async with db.session() as session:
             user_repo = UserRepository(session)
             db_user = await user_repo.get(user["sub"])
@@ -148,7 +147,7 @@ def invites_router(
                 results.append(item)
             return results
 
-    @router.get("/token/{token}", response_model=InviteResponse)
+    @router.get("/token/{token}", response_model=InviteWithToken)
     async def get_invite(token: str) -> Any:
         """Public — permet à un invité de voir les détails avant d'accepter."""
         async with db.session() as session:

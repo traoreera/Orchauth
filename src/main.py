@@ -35,6 +35,7 @@ from .services.email.mailer import LogMailer
 from .services.events import TENANT_CREATED, XAuthEvents
 from .services.rbac import PluginGrantService
 from .services.seed import build_seed_cfg, run_seed
+from .utils.cookies import CookieSettings, SessionCookies
 from .utils.db_upgrade import add_missing_columns
 from .utils.rate_limit import RateLimitPolicy
 from .services.token import TokenService
@@ -90,6 +91,12 @@ class Plugin(IPCCommands, IamCommands, AutoDispatchMixin, TrustedBase):
             refresh_expire_days=refresh_exp,
         )
 
+        # Cookies de session (clients web) : `cookies:` du manifeste, surchargé par XAUTH_COOKIE_*. Une valeur invalide arrête le chargement ici.
+        cookie_settings = CookieSettings.read(cfg.get("cookies"), env)
+        for warning in cookie_settings.warnings():
+            logger.warning("[xauth] %s", warning)
+        self._cookies = SessionCookies(cookie_settings, self._token_service)
+
         try:
             email_ext = self.get_service("ext.email")  # `extensions/xmailler` (integration.yaml) : SMTP asynchrone, ou envoi simulé sans serveur
         except Exception as exc:
@@ -144,13 +151,13 @@ class Plugin(IPCCommands, IamCommands, AutoDispatchMixin, TrustedBase):
 
         self.app.include_router(
             auth_router(
-                db, self._token_service, self._email_service, self._events,
+                db, self._token_service, self._email_service, self._cookies, self._events,
                 cache, user_role_name=user_role_name, admin_role_name=admin_role_name,
             )
         )
         self.app.include_router(tenants_router(db, self._events))
         self.app.include_router(rbac_router(db, cache=cache))
-        self.app.include_router(mfa_router(db, self._token_service, cache=cache))
+        self.app.include_router(mfa_router(db, self._token_service, cache=cache, cookies=self._cookies))
         self.app.include_router(invites_router(db, self._email_service, self._events, plugin_caller=self.call_plugin))
         self.app.include_router(audit_router(db))
         self.app.include_router(
@@ -159,10 +166,10 @@ class Plugin(IPCCommands, IamCommands, AutoDispatchMixin, TrustedBase):
                 token_cipher=self._token_cipher, web_redirect_origins=web_redirect_origins,
             )
         )
-        self.app.include_router(password_router(db, cache, self._email_service, self._events))
-        self.app.include_router(sessions_router(db, self._token_service, cache=cache))
+        self.app.include_router(password_router(db, cache, self._email_service, self._events, self._token_service))
+        self.app.include_router(sessions_router(db, self._token_service, self._cookies, cache=cache))
         self.app.include_router(
-            account_router(db, self.call_plugin, event_bus=self.ctx.events, token_service=self._token_service)
+            account_router(db, self._token_service, self._cookies, event_bus=self.ctx.events, cache=cache)
         )
         self.app.include_router(notifications_router(db))
         self.app.include_router(admin_router(db, cache=cache, token_service=self._token_service))

@@ -13,7 +13,7 @@ from ..models.invite import Invite
 from ..models.user import TenantMember
 from ..repositories.invite import InviteRepository
 from ..repositories.rbac import RoleRepository
-from ..repositories.user import TenantMemberRepository
+from ..repositories.user import TenantMemberRepository, UserRepository
 from .events import XAuthEvents
 from .seed import TENANT_ADMIN_ROLE
 
@@ -92,6 +92,10 @@ class InviteService:
             expires = expires.replace(tzinfo=timezone.utc)
         if expires < now:
             raise ValueError("Invite has expired")
+
+        user = await UserRepository(self._session).get(user_id)
+        if user is None or invite.email.lower() != user.email.lower():  # la règle de /setup/join : tenir le lien d'un autre ne suffit pas
+            raise ValueError("Cette invitation n'est pas destinée à votre adresse email")
 
         await self._validate_role_for_tenant(invite.tenant_id, invite.role_id)
 

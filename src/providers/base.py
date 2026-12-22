@@ -11,6 +11,9 @@ class OAuthUserInfo:
     provider: str
     provider_user_id: str
     email: str
+    # Le fournisseur AFFIRME-t-il que la personne possède cette adresse ? Faux tant que rien ne le dit : une adresse non vérifiée ne
+    # donne jamais accès à un compte existant (voir `OAuthService._find_or_create_user`).
+    email_verified: bool = False
     name: Optional[str] = None
     avatar_url: Optional[str] = None
     raw: dict = None  # payload brut du provider

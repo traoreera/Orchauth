@@ -12,7 +12,7 @@ from xcore.kernel.api import AuthPayload, get_auth_backend, get_current_user
 from xcore.sdk import get_logger
 
 from ..providers.base import OAuthProvider
-from ..services.oauth import OAuthService
+from ..services.oauth import OAuthAccountExists, OAuthCancelled, OAuthService
 from ..services.token import TokenService
 from ..utils.http import get_client_ip
 
@@ -131,36 +131,50 @@ def oauth_router(
     async def callback(
         provider: str,
         request: Request,
-        code: str,
-        state: str,
+        state: str = "",
+        code: str | None = None,
+        error: str | None = None,
     ) -> Any:
         """
         Point d'entrée retour provider. Échange le code, crée/retrouve le user,
         redirige vers la cible négociée à l'étape /authorize — un deep-link
         desktop (`erp://oauth-callback`, par défaut) ou l'origine web du
         client si elle a été validée (voir `redirect` sur /authorize).
+        Un fournisseur revient SANS `code` quand la personne annule (`error=access_denied`) : elle retrouve son client, pas une page 422.
         Auparavant, cette redirection était TOUJOURS `erp://...` en dur, quel
         que soit le client d'origine — un utilisateur web n'avait alors
         aucun moyen de récupérer sa session après connexion.
+
+        AUCUN cookie de session n'est posé ici (contrairement aux autres routes
+        qui ouvrent une session, voir utils/cookies.py). Le `state` n'est pas lié
+        au navigateur : suivre un lien de retour fabriqué par un tiers y
+        ouvrirait SA session, alors que le client, lui, vérifie `app_state`
+        avant d'adopter les jetons ; et le retour d'une application de bureau
+        laisserait une session dans le navigateur du système. Un client web
+        obtient ses cookies à son premier `/refresh`, avec le jeton reçu.
         """
         ip = get_client_ip(request)
         async with db.session() as session:
             svc = _svc(session)
             try:
-                result = await svc.handle_callback(provider, code, state, ip_address=ip)
+                result = await svc.handle_callback(provider, code, state, ip_address=ip, error=error)
                 await session.commit()
             except Exception as exc:
                 # Détail complet en log serveur — jamais renvoyé au client, qui ne
-                # reçoit qu'un message générique + code stable pour éviter toute
-                # fuite d'information via l'URL de redirection. La cible n'est pas
-                # récupérable ici (l'échec peut survenir avant la résolution du
-                # state) : repli sur le deep-link desktop, comme avant ce correctif.
-                logger.exception(
-                    "OAuth callback failed for provider=%s: %s", provider, exc
-                )
-                error = urllib.parse.quote("oauth_callback_failed", safe="")
+                # reçoit qu'un code stable pour éviter toute fuite d'information via
+                # l'URL de redirection. Il revient au client qui a commencé la
+                # connexion ; sans `state` reconnu, il n'y a que le deep-link desktop.
+                if isinstance(exc, OAuthCancelled):
+                    logger.info("OAuth cancelled by the user for provider=%s", provider)
+                else:
+                    logger.exception("OAuth callback failed for provider=%s: %s", provider, exc)
+                code_of = {OAuthAccountExists: "oauth_account_exists", OAuthCancelled: "oauth_cancelled"}
+                failure = {"error": code_of.get(type(exc), "oauth_callback_failed")}
+                target, app_state = svc.return_to
+                if app_state:
+                    failure["app_state"] = app_state
                 return RedirectResponse(
-                    _append_params(_DEFAULT_CALLBACK_REDIRECT, {"error": error}), status_code=302
+                    _append_params(target or _DEFAULT_CALLBACK_REDIRECT, failure), status_code=302
                 )
 
         # Mode liaison → <redirect ou erp://oauth-link>?success=true&...

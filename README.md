@@ -205,9 +205,10 @@ Tous les endpoints sont préfixés `/xauth` par xcore.
 | Méthode | Endpoint | Permission | Description |
 |---|---|---|---|
 | POST | `/` | `invite:create` | Créer une invitation |
-| GET | `/{tenant_id}` | `tenants:read` | Lister les invitations d'un tenant |
+| GET | `/{tenant_id}` | `tenants:read` | Lister les invitations d'un tenant, sans leur jeton |
+| GET | `/me` | — | Invitations reçues par le compte connecté, sans leur jeton (elles s'acceptent par le lien reçu) |
 | GET | `/token/{token}` | — | Détail d'une invitation (public) |
-| POST | `/accept` | — | Accepter une invitation |
+| POST | `/accept` | — | Accepter une invitation adressée à l'adresse du compte connecté |
 
 ### Audit — `/xauth/audit`
 

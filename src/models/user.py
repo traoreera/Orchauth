@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, List, Optional
 from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, UniqueConstraint, func
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from datetime import datetime, timezone
 from .base import Base
 
@@ -44,6 +44,12 @@ class User(Base):
         Index("ix_xauth_user_email", "email"),
         Index("ux_xauth_users_username", "username", unique=True),
     )
+
+    @validates("email")
+    def _normalize_email(self, _key: str, value: Optional[str]) -> Optional[str]:
+        """Rangée en minuscules par toutes les portes (inscription, fournisseur, compte provisoire, changement d'adresse) : l'unicité de la colonne, elle,
+        distingue la casse et laissait deux comptes sur la même boîte."""
+        return value.strip().lower() if value else value
 
     @property
     def has_password(self) -> bool:

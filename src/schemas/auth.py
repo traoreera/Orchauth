@@ -10,7 +10,7 @@ class TenantInfo(BaseModel):
     is_owner: bool = False
 
 class SelectTenantRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None  # facultatif partout : le navigateur web l'envoie par son cookie HttpOnly
     tenant_id: str
 
 class RegisterRequest(BaseModel):
@@ -43,27 +43,28 @@ class LoginRequest(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    # Optionnel : le navigateur web envoie le refresh via cookie HttpOnly.
+    refresh_token: str | None = None
 
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class SetupCreateRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
     name: str
     slug: str
 
 
 class SetupJoinRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
     invite_token: str
 
 
 class TokenResponse(BaseModel):
     access_token: str
-    refresh_token: str
+    refresh_token: str  # vide pour un défi MFA, et pour un client qui s'est présenté avec son cookie (utils/cookies.py)
     token_type: str = "bearer"
     user_id: Optional[str] = None
     tenant_id: Optional[str] = None

@@ -64,6 +64,17 @@ GET /xauth/oauth/google/authorize
 
 Callback appelé par le provider après autorisation. Crée ou connecte l'utilisateur, retourne les tokens.
 
+Un compte existant n'est ouvert par son adresse que si le fournisseur GARANTIT cette adresse (Google `email_verified`, GitHub adresse
+vérifiée, Discord `verified` ; jamais Microsoft, dont l'adresse est écrite par l'administrateur de l'annuaire). Sinon le retour porte
+`error=oauth_account_exists` : la personne se connecte autrement, puis lie le fournisseur depuis son compte
+(`GET /{provider}/authorize?link_user_id=me&redirect=…`, avec sa session). Un fournisseur déjà lié continue d'ouvrir le compte.
+Un échec revient à la cible `redirect` de l'aller, avec `error` et `app_state` : `oauth_account_exists` (ci-dessus), `oauth_cancelled` (la personne a
+annulé chez le fournisseur), `oauth_callback_failed` pour le reste.
+
+Le retour porte aussi, selon le compte : `onboarding=true` (aucune organisation : `access_token` et `refresh_token` sont ceux d'une session qui n'en a
+pas, de quoi en créer ou en rejoindre une), ou `mfa_required=true` et `mfa_token` (double authentification active, avec ou sans organisation : aucun
+autre jeton, continuer par `/auth/verify-mfa`).
+
 Les nouveaux utilisateurs créés via OAuth sont automatiquement rattachés au tenant `default` avec le rôle `user`.
 
 **Réponse 200 :**
@@ -137,4 +148,4 @@ Liste les comptes OAuth liés à l'utilisateur courant.
 
 1. Si l'email du provider correspond à un utilisateur existant → connexion directe (ou création du lien OAuth)
 2. Si l'email est inconnu → création d'un nouveau compte sans mot de passe + rattachement au tenant `default`
-3. Si le provider retourne une erreur → `400 Bad Request` avec le message du provider
+3. Si le provider retourne une erreur → retour au client avec `error` (voir le callback)

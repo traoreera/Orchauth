@@ -29,6 +29,9 @@ class MicrosoftProvider(OAuthProvider):
             provider=self.name,
             provider_user_id=data["id"],
             email=email,
+            # `mail` et `userPrincipalName` sont écrits par l'administrateur de SON annuaire Entra, sans preuve : avec le point d'entrée
+            # `common`, n'importe quel annuaire peut y mettre l'adresse de quelqu'un d'autre. Jamais une preuve de possession.
+            email_verified=False,
             name=data.get("displayName"),
             avatar_url=None,  # nécessite un appel séparé /me/photo
             raw=data,

@@ -203,7 +203,7 @@ POST /auth/login { email, password, tenant_id? }
         ├─ tenant_id fourni ?
         │       ├─ oui → vérifie membership → flow normal (→ cas A ou B)
         │       └─ non → compte les memberships
-        │                   ├─ 0 → 401 "No tenant membership found"
+        │                   ├─ 0 → onboarding_required: true (MFA activé : /auth/verify-mfa d'abord, qui le rend)
         │                   ├─ 1 → scope direct → flow normal (→ cas A ou B)
         │                   └─ 2+ → retourne liste tenants (→ cas C ou D)
         │

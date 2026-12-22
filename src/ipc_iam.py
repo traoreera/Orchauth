@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable
 
+from xcore.kernel.api.auth import get_current_principal
 from xcore.sdk import action, error, get_logger, ok
 
 from .services.iam import IamForbidden, IamInvalid, IamNotFound, IamService
@@ -23,6 +24,12 @@ class IamCommands:
 
     async def _iam(self, payload: Any, op: Op, *, name: str) -> dict:
         data = payload if isinstance(payload, dict) else {}
+        # `actor_id` est une déclaration de l'appelant. Quand l'appel porte une identité (un flux d'xflow, une requête), elle doit dire la même chose :
+        # sinon il suffisait d'écrire l'identifiant du propriétaire pour agir à sa place. Sans identité (`principal=None` : iam, hr), rien à comparer.
+        caller = get_current_principal()
+        if caller is not None and caller.get("sub") != data.get("actor_id"):
+            logger.warning("xauth.iam refused: actor differs from the identity of the call (%s)", name)
+            return error("actor_id n'est pas l'utilisateur de cet appel", code="forbidden")
         try:
             async with self._db.session() as session:  # type: ignore[attr-defined]
                 result = await op(IamService(session, cache=self._cache), data)  # type: ignore[attr-defined]

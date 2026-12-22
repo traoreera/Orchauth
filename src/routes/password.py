@@ -10,6 +10,7 @@ from xcore.kernel.api import AuthPayload, get_current_user
 from ..services.email import AuthEmailService
 from ..services.events import XAuthEvents
 from ..services.password import PasswordService
+from ..services.token import TokenService
 
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
@@ -55,11 +56,12 @@ def password_router(
     cache: Any,
     email_service: AuthEmailService,
     events: XAuthEvents | None = None,
+    token_service: TokenService | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/password", tags=["password"])
 
     def _svc(session) -> PasswordService:
-        return PasswordService(session, cache, events)
+        return PasswordService(session, cache, events, token_service)
 
     # ── Forgot / Reset ────────────────────────────────────────────────────────
 
@@ -71,12 +73,13 @@ def password_router(
         """
         async with db.session() as session:
             svc = _svc(session)
-            token = await svc.create_reset_token(body.email)
+            created = await svc.create_reset_token(body.email)
 
-        if token:
+        if created:
+            token, address = created
             await email_service.password.reset(
-                to=body.email,
-                username=body.email,
+                to=address,
+                username=address,
                 reset_token=token,
                 expires_minutes=30,
             )
@@ -85,11 +88,11 @@ def password_router(
 
     @router.post("/reset", status_code=status.HTTP_200_OK)
     async def reset_password(body: ResetPasswordRequest) -> Any:
-        """Réinitialise le mot de passe via le token reçu par email."""
+        """Réinitialise le mot de passe via le token reçu par email, et ferme toutes les sessions du compte."""
         async with db.session() as session:
             svc = _svc(session)
             try:
-                email = await svc.reset_password(body.token, body.new_password)
+                email = await svc.reset_password(token=body.token, new_password=body.new_password)
                 await session.commit()
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))

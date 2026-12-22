@@ -41,7 +41,7 @@ def licenses_router(db: Any) -> APIRouter:
         if "admin:*" in perms or "license:manage" in perms:
             return
         async with db.session() as session:
-            if await TenantMemberRepository(session).get_membership(user["sub"], tenant_id) is None:
+            if await TenantMemberRepository(session).get_active_membership(user["sub"], tenant_id) is None:
                 raise HTTPException(status_code=403, detail="Réservé aux membres de l'organisation.")
 
     async def _tenant(session: Any, tenant_id: str) -> None:

@@ -13,6 +13,7 @@ from src.services.iam import IamForbidden, IamInvalid, IamService, temporary_pas
 from src.services.password import PasswordService
 from src.services.token import TokenService
 from src.utils.db_upgrade import ADDED_COLUMNS
+from tests.web import PASSWORD, add_user, bearer, login, web_host
 
 
 class Cache:
@@ -155,3 +156,29 @@ async def test_an_ordinary_account_logs_in_as_before(org, tokens):
 
 def test_an_existing_database_gains_the_column():
     assert ("xauth_users", "must_change_password", "BOOLEAN", None) in ADDED_COLUMNS
+
+
+async def test_two_change_tokens_do_not_choose_twice(org, tokens):
+    """Le provisoire est connu de deux personnes : celle qui choisit la première ferme la porte à l'autre, même si son jeton est déjà pris."""
+    cache = Cache()
+    made = await IamService(org).member_provision("t1", "owner", "fatou@exemple.ci")
+    auth = AuthenticationService(org, tokens, Events(), cache=cache)
+    hers, theirs = [(await auth.login("fatou@exemple.ci", made["temporary_password"]))["password_change_token"] for _ in range(2)]
+    passwords = PasswordService(org, cache, Events())
+    await passwords.reset_password(token=hers, new_password="Le-Mien-2026")
+    with pytest.raises(ValueError, match="invalide"):
+        await passwords.reset_password(token=theirs, new_password="Pas-Le-Sien-2026")
+    # Un « mot de passe oublié », lui, reste ouvert à tout compte : il est passé par son adresse.
+    await passwords.reset_password(token=(await passwords.create_reset_token("fatou@exemple.ci"))[0], new_password="Encore-Le-Mien-2026")
+
+
+async def test_changing_it_from_the_account_page_is_choosing_it(tmp_path):
+    async with web_host(tmp_path) as h:
+        await add_user(h)
+        token = (await login(h)).json()["access_token"]
+        async with h.db.session() as s:
+            (await s.get(User, "alice")).must_change_password = True
+        r = await h.client.patch("/app/auth/account/password", headers=bearer(token), json={"current_password": PASSWORD, "new_password": "Le-Mien-2026x"})
+        assert r.status_code == 200, r.text
+        r = (await h.client.post("/app/auth/login", json={"email": "alice@x.test", "password": "Le-Mien-2026x"})).json()
+        assert r["access_token"] and not r.get("password_change_required")

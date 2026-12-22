@@ -108,6 +108,9 @@ Rotation des tokens. L'ancien refresh token est révoqué, un nouveau est émis.
 }
 ```
 
+`refresh_token` est facultatif : un client web s'en passe et envoie son cookie `xauth_refresh` (la réponse porte alors `refresh_token: ""`, voir
+[Cookies](../security/tokens.md#cookies-clients-web)). Donné, il a la priorité.
+
 **Réponse 200 :** même structure que `/login`.
 
 ---
@@ -122,6 +125,8 @@ Révoque la session. Le JTI de l'access token courant est blacklisté immédiate
   "refresh_token": "uuid..."
 }
 ```
+
+`refresh_token` est facultatif, comme pour `/refresh`. Toujours 204, même pour un jeton inconnu ou expiré ; les cookies s'effacent.
 
 **Réponse : 204 No Content**
 

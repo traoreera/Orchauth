@@ -22,11 +22,13 @@ class AcceptInviteRequest(BaseModel):
 
 
 class InviteResponse(BaseModel):
+    """Une invitation SANS son jeton : l'avoir reçu (par l'e-mail, ou de l'administrateur) est la seule preuve que l'adresse est la sienne, puisque
+    l'inscription n'en demande aucune."""
+
     id: str
     tenant_id: str
     tenant_name: Optional[str] = None
     email: str
-    token: str
     role_id: Optional[str]
     expires_at: datetime
     used_at: Optional[datetime]
@@ -34,3 +36,9 @@ class InviteResponse(BaseModel):
     invited_by: str
 
     model_config = {"from_attributes": True}
+
+
+class InviteWithToken(InviteResponse):
+    """Pour qui vient de créer l'invitation, et pour qui a déjà présenté ce jeton."""
+
+    token: str

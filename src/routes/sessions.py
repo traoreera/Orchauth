@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import Any, List
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from xcore.kernel.api import AuthPayload, get_current_user
 
 from ..repositories.session import SessionRepository
-from ..services.auth import AuthenticationService
+from ..services.auth import AuthenticationService, SessionService
 from ..services.token import TokenService
+from ..utils.cookies import SessionCookies
 from ..utils.http import get_client_ip
 from ..utils.rate_limit import RateLimiter
 
@@ -31,7 +32,7 @@ class VerifyMFARequest(BaseModel):
     device_fingerprint: str | None = None
 
 
-def sessions_router(db: Any, token_service: TokenService, cache: Any = None) -> APIRouter:
+def sessions_router(db: Any, token_service: TokenService, cookies: SessionCookies, cache: Any = None) -> APIRouter:
     router = APIRouter(tags=["sessions"])
 
     _rl_verify_mfa = RateLimiter(cache, max_calls=5, period=60).for_route("verify-mfa")
@@ -54,7 +55,7 @@ def sessions_router(db: Any, token_service: TokenService, cache: Any = None) -> 
                     device_fingerprint=body.device_fingerprint,
                 )
                 await session.commit()
-                return result
+                return cookies.opened(request, "/auth/verify-mfa", result)
             except ValueError as exc:
                 raise HTTPException(status_code=401, detail=str(exc))
 
@@ -81,6 +82,8 @@ def sessions_router(db: Any, token_service: TokenService, cache: Any = None) -> 
     @router.delete("/auth/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def revoke_session(
         session_id: str,
+        request: Request,
+        response: Response,
         current_user: AuthPayload = Depends(get_current_user),
     ) -> None:
         """Révoque une session spécifique (déconnexion d'un appareil)."""
@@ -98,23 +101,20 @@ def sessions_router(db: Any, token_service: TokenService, cache: Any = None) -> 
                 await cache.set(f"xauth:jti_bl:{target.last_jti}", "1", ttl=ttl)
 
             target.is_revoked = True
+            closed = {target.refresh_token}
             await session.commit()
+        cookies.close_if_among(request, f"/auth/sessions/{session_id}", response, closed)
 
     @router.delete("/auth/sessions", status_code=status.HTTP_204_NO_CONTENT)
     async def revoke_all_sessions(
+        request: Request,
+        response: Response,
         current_user: AuthPayload = Depends(get_current_user),
     ) -> None:
         """Révoque toutes les sessions actives (logout de tous les appareils)."""
         async with db.session() as session:
-            repo = SessionRepository(session)
-            sessions = await repo.get_active_sessions_for_user(current_user["sub"])
-
-            for s in sessions:
-                if cache and s.last_jti:
-                    ttl = token_service.access_expire * 60 + 30
-                    await cache.set(f"xauth:jti_bl:{s.last_jti}", "1", ttl=ttl)
-
-            await repo.revoke_all_for_user(current_user["sub"])
+            closed = await SessionService(session, token_service, cache=cache).close_all(current_user["sub"])
             await session.commit()
+        cookies.close_if_among(request, "/auth/sessions", response, closed)
 
     return router

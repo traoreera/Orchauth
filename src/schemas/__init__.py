@@ -15,7 +15,7 @@ from .rbac import (
     PermissionResponse,
     RoleResponse,
 )
-from .invite import InviteCreate, AcceptInviteRequest, InviteResponse
+from .invite import InviteCreate, AcceptInviteRequest, InviteResponse, InviteWithToken
 from .audit import AuditLogResponse
 
 __all__ = [
@@ -38,5 +38,6 @@ __all__ = [
     "InviteCreate",
     "AcceptInviteRequest",
     "InviteResponse",
+    "InviteWithToken",
     "AuditLogResponse",
 ]

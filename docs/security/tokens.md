@@ -47,7 +47,12 @@ TTL       : access_expire_minutes * 60 + 30 secondes
 | `POST /auth/logout` | Blacklist du `last_jti` de la session |
 | `DELETE /auth/sessions/{id}` | Blacklist du `last_jti` de la session révoquée |
 | `DELETE /auth/sessions` | Blacklist de tous les `last_jti` actifs |
-| `PATCH /admin/users/{id}` avec `is_active: false` | Blacklist de tous les `last_jti` de l'utilisateur |
+| `PATCH /account/password`, `POST /password/reset` | Blacklist de tous les `last_jti` de l'utilisateur, toutes ses sessions fermées |
+| `PATCH /admin/users/{id}` avec `is_active: false` | Blacklist de tous les `last_jti` de l'utilisateur ; un compte suspendu n'a plus aucun jeton valable |
+
+Un renouvellement ferme la session qui portait le jeton d'accès précédent : la liste noire ne le connaît plus. Fermer TOUTES les sessions d'un compte
+(les trois dernières lignes) pose donc aussi `xauth:valid_after:{user_id}` : un jeton d'accès émis avant cette seconde est refusé. Après un simple
+`logout`, un jeton d'avant le dernier renouvellement vit encore jusqu'à son expiration (15 minutes par défaut).
 
 ---
 
@@ -59,6 +64,30 @@ Le refresh token est un UUID opaque stocké en base (table `Session`). À chaque
 2. Une nouvelle session est créée avec un nouveau refresh token
 3. Un nouvel access token est généré (nouveau `jti`)
 4. Le `last_jti` de la nouvelle session est mis à jour
+
+Un refresh token ne sert qu'une fois, même présenté deux fois au même instant : la seconde requête reçoit 401. Un client qui le perd ainsi (deux onglets
+qui partagent un cookie) réessaie une fois : le cookie posé par la première est déjà là.
+
+Une session **en attente** (compte de plusieurs organisations, choix à faire) d'un compte à double authentification ne se rafraîchit pas : elle ne mène
+qu'à `/select-tenant`, qui pose le défi.
+
+---
+
+## Cookies (clients web)
+
+Toutes les routes qui ouvrent une session (`/login`, `/refresh`, `/setup/*`, `/select-tenant`, `/mfa/verify-login`, `/auth/verify-mfa`) posent deux
+cookies HttpOnly, par la fabrique unique `src/utils/cookies.py` ; `/logout`, la révocation de sa session et le changement de mot de passe les effacent.
+
+| Cookie | Envoyé à | Durée |
+|---|---|---|
+| `access_token` | tout l'hôte (`/`) | `jwt.access_expire_minutes` |
+| `xauth_refresh` | les seules routes d'auth (`/app/auth`) | `jwt.refresh_expire_days` |
+
+- `refresh_token` est **facultatif** dans le corps de `/refresh`, `/logout`, `/setup/create`, `/setup/join` et `/select-tenant` ; donné, il a la priorité.
+- Un client qui se présente avec son **cookie** reçoit `refresh_token: ""` : le nouveau jeton n'est que dans le cookie, hors de portée des scripts.
+- Le retour OAuth ne pose aucun cookie : le client web les obtient à son premier `/refresh`, avec le jeton reçu.
+
+Réglages : section [`cookies`](../configuration.md#cookies).
 
 ---
 

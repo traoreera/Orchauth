@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from ..models.user import User, TenantMember
@@ -14,10 +14,16 @@ class UserRepository(BaseRepository[User]):
     model = User
 
     async def get_by_email(self, email: str) -> Optional[User]:
+        """Sans tenir compte de la casse : c'est la même boîte. Une base d'avant peut porter deux comptes qui ne diffèrent que par elle ; l'écriture
+        exacte passe alors d'abord, puis le plus ancien, pour que la réponse soit toujours la même."""
+        exact = email.strip()
         result = await self.session.execute(
-            select(User).where(User.email == email)
+            select(User)
+            .where(or_(User.email == exact, func.lower(User.email) == exact.lower()))
+            .order_by(case((User.email == exact, 0), else_=1), User.created_at, User.id)
+            .limit(1)
         )
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def get_by_username(self, username: str) -> Optional[User]:
         result = await self.session.execute(
@@ -26,13 +32,10 @@ class UserRepository(BaseRepository[User]):
         return result.scalar_one_or_none()
 
     async def get_by_identifier(self, identifier: str) -> Optional[User]:
-        """Pour la connexion : ce qui contient `@` est une adresse (comparée sans tenir compte de la casse), le reste un nom d'utilisateur."""
+        """Pour la connexion : ce qui contient `@` est une adresse, le reste un nom d'utilisateur."""
         ident = identifier.strip()
         if "@" in ident:
-            result = await self.session.execute(
-                select(User).where(func.lower(User.email) == ident.lower())
-            )
-            return result.scalars().first()
+            return await self.get_by_email(ident)
         return await self.get_by_username(ident)
 
     async def get_with_memberships(self, user_id: str) -> Optional[User]:
@@ -63,11 +66,25 @@ class TenantMemberRepository(BaseRepository[TenantMember]):
         )
         return result.scalar_one_or_none()
 
+    async def get_active_membership(self, user_id: str, tenant_id: str) -> Optional[TenantMember]:
+        """L'appartenance qui DONNE des droits. Désactivée, elle ne vaut pas mieux qu'absente : tout ce qui juge un droit passe par ici ;
+        `get_membership` sert à gérer la fiche elle-même."""
+        membership = await self.get_membership(user_id, tenant_id)
+        return membership if membership is not None and membership.user_tenant_status else None
+
     async def get_memberships_for_user(self, user_id: str) -> list[TenantMember]:
         result = await self.session.execute(
             select(TenantMember).where(TenantMember.user_id == user_id)
         )
         return list(result.scalars().all())
+
+    async def get_active_memberships(self, user_id: str) -> list[TenantMember]:
+        """Les organisations où ce compte peut ENTRER. Aucune : il n'en a pas (à lui d'en créer ou d'en rejoindre une) ; membre partout désactivé : refusé."""
+        memberships = await self.get_memberships_for_user(user_id)
+        active = [m for m in memberships if m.user_tenant_status]
+        if memberships and not active:
+            raise ValueError("Your account is desactivate on this organisation")
+        return active
 
     async def get_members_of_tenant(self, tenant_id: str) -> list[TenantMember]:
         result = await self.session.execute(

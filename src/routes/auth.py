@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
-
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from xcore.kernel.api import AuthPayload, get_current_user
 
 from ..schemas.auth import (
@@ -26,6 +23,7 @@ from ..services.auth import (
 from ..services.email import AuthEmailService
 from ..services.events import XAuthEvents
 from ..services.token import TokenService
+from ..utils.cookies import SessionCookies
 from ..utils.http import get_client_ip
 from ..utils.rate_limit import RateLimiter
 
@@ -34,6 +32,7 @@ def auth_router(
     db,
     token_service: TokenService,
     email_service: AuthEmailService,
+    cookies: SessionCookies,
     events: XAuthEvents | None = None,
     cache=None,
     user_role_name: str = "user",
@@ -89,43 +88,42 @@ def auth_router(
                     device_fingerprint=body.device_fingerprint,
                 )
                 await session.commit()
-                response = JSONResponse(content=result)
-                if result.get("access_token"):
-                    response.set_cookie(
-                        key="access_token",
-                        value=result["access_token"],
-                        httponly=True,
-                        secure=True,
-                        samesite="strict",
-                        max_age=1800,
-                    )
-                return response
+                return cookies.opened(request, "/login", result)
             except ValueError as exc:
+                await session.commit()  # l'échec est inscrit au journal d'audit : sortir par une exception l'effacerait avec la transaction
                 raise HTTPException(status_code=401, detail=str(exc))
 
     @router.post("/refresh", response_model=TokenResponse)
-    async def refresh(body: RefreshRequest, request: Request, _rl: None = Depends(_rl_refresh)):
+    async def refresh(request: Request, body: RefreshRequest | None = None, _rl: None = Depends(_rl_refresh)):
+        # Le corps est facultatif : le navigateur web se présente avec son cookie HttpOnly.
+        token, by_cookie = cookies.refresh_token(request, body.refresh_token if body else None)
         ip = get_client_ip(request)
         async with db.session() as session:
             svc = SessionService(session, token_service, events, cache=cache)
             try:
-                result = await svc.refresh(
-                    refresh_token=body.refresh_token, ip_address=ip
-                )
+                result = await svc.refresh(refresh_token=token, ip_address=ip)
                 await session.commit()
-                return result
+                return cookies.opened(request, "/refresh", result, by_cookie=by_cookie)
             except ValueError as exc:
+                await session.commit()  # une session refusée ici (expirée, membre désactivé) est fermée pour de bon
                 raise HTTPException(status_code=401, detail=str(exc))
 
     @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-    async def logout(body: LogoutRequest):
-        async with db.session() as session:
-            svc = SessionService(session, token_service, events, cache=cache)
-            await svc.logout(body.refresh_token)
-            await session.commit()
+    async def logout(request: Request, body: LogoutRequest | None = None):
+        """Idempotent : sans jeton, ou avec un jeton inconnu, expiré ou déjà fermé, la réponse est la même (204) et les cookies s'effacent."""
+        try:
+            token, _ = cookies.refresh_token(request, body.refresh_token if body else None)
+        except HTTPException:
+            token = None
+        if token:
+            async with db.session() as session:
+                await SessionService(session, token_service, events, cache=cache).logout(token)
+                await session.commit()
+        return cookies.closed(request, "/logout", Response(status_code=status.HTTP_204_NO_CONTENT))
 
     @router.post("/setup/create", response_model=TokenResponse)
     async def setup_create(body: SetupCreateRequest, request: Request):
+        token, by_cookie = cookies.refresh_token(request, body.refresh_token)
         ip = get_client_ip(request)
         async with db.session() as session:
             # Celui qui crée son organisation reçoit `tenant_admin` (le défaut du service), JAMAIS le rôle `admin` de
@@ -136,7 +134,7 @@ def auth_router(
             svc = OnboardingService(session, token_service, events)
             try:
                 result = await svc.setup_create_tenant(
-                    refresh_token=body.refresh_token,
+                    refresh_token=token,
                     name=body.name,
                     slug=body.slug,
                     ip_address=ip,
@@ -149,37 +147,39 @@ def auth_router(
             await events.tenant_created(
                 result["tenant_id"], result["user_id"], body.slug
             )
-        return result
+        return cookies.opened(request, "/setup/create", result, by_cookie=by_cookie)
 
     @router.post("/setup/join", response_model=TokenResponse)
     async def setup_join(body: SetupJoinRequest, request: Request):
+        token, by_cookie = cookies.refresh_token(request, body.refresh_token)
         ip = get_client_ip(request)
         async with db.session() as session:
             svc = OnboardingService(session, token_service, events)
             try:
                 result = await svc.setup_join_tenant(
-                    refresh_token=body.refresh_token,
+                    refresh_token=token,
                     invite_token=body.invite_token,
                     ip_address=ip,
                 )
                 await session.commit()
-                return result
+                return cookies.opened(request, "/setup/join", result, by_cookie=by_cookie)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
 
     @router.post("/select-tenant", response_model=TokenResponse)
     async def select_tenant(body: SelectTenantRequest, request: Request):
+        token, by_cookie = cookies.refresh_token(request, body.refresh_token)
         ip = get_client_ip(request)
         async with db.session() as session:
             svc = AuthenticationService(session, token_service, events)
             try:
                 result = await svc.select_tenant(
-                    refresh_token=body.refresh_token,
+                    refresh_token=token,
                     tenant_id=body.tenant_id,
                     ip_address=ip,
                 )
                 await session.commit()
-                return result
+                return cookies.opened(request, "/select-tenant", result, by_cookie=by_cookie)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
 

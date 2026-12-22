@@ -12,7 +12,7 @@ framework_version: ">=2.0.0"
 # Qui peut appeler les actions d'xauth par IPC (l'hôte active `enforce_ipc`) : le moteur de DocTypes lit l'annuaire des membres d'une organisation
 # (`xauth.users.list.tenant`, voir src/xcore_doctype/directory.py), le plugin `iam` gère les accès par les actions `xauth.iam.*` (services/iam.py : xauth
 # juge l'acteur) et `hr` ferme le compte d'un employé qui part (app/hr/src/access.py). Pas de joker : un plugin qui veut lire l'annuaire ou les accès est nommé ici.
-allowed_callers: ["xcore-doctype", "iam", "hr", "xflow", "xlicense"]  # xflow : re-résout l'identité d'un travail différé (xauth.user.permissions) ; xlicense : juge qui peut voir/gérer la licence d'une organisation (xauth.tenant_access)
+allowed_callers: ["xcore-doctype", "iam", "hr", "xflow", "xlicense", "xpulse"]  # xflow : re-résout l'identité d'un travail différé (xauth.user.permissions) ; xlicense : juge qui peut voir/gérer la licence d'une organisation (xauth.tenant_access) ; xpulse : vérifie que le destinataire d'un message appartient à l'organisation de l'expéditeur (xauth.users.list.tenant)
 
 # ── Application ───────────────────────────────────────────────────────────────
 app:
@@ -38,6 +38,21 @@ jwt:
   access_expire_minutes: 15
   refresh_expire_days: 7
 
+# ── Cookies de session ────────────────────────────────────────────────────────
+# Un client WEB peut se passer de garder ses jetons : la connexion pose deux cookies HttpOnly, `access_token` (toutes les routes) et `xauth_refresh` (les
+# seules routes d'auth). Un client natif et le Desk continuent d'envoyer leur jeton de rafraîchissement dans le corps, qui a la priorité.
+# Surchargeables par XAUTH_COOKIE_SECURE, XAUTH_COOKIE_SAMESITE, XAUTH_COOKIE_PATH (leur ligne dans `env:` ci-dessous ET la variable exportée).
+cookies:
+  # true : le cookie ne part que sur https. Chrome et Firefox l'acceptent aussi sur http://localhost (Safari non) : le développement marche sans rien changer.
+  # Il faut `false` pour un hôte ouvert en http par une adresse IP du réseau (http://192.168.1.20:8000) : le navigateur jetterait sinon le cookie en
+  # silence. Les jetons circulent alors en clair : un avertissement le rappelle à chaque démarrage. Jamais en production.
+  secure: true
+  # lax (défaut) | strict | none. `none` exige secure: true, et laisse n'importe quel site joindre la session à ses requêtes (CSRF).
+  samesite: lax
+  # Le chemin du cookie de rafraîchissement est déduit de l'adresse où l'hôte sert ce plugin (/app/auth ici). À n'écrire que derrière un proxy qui retire
+  # un préfixe sans l'annoncer (root_path) :
+  # path: "/erp/app/auth"
+
 # ── Rate limiting ─────────────────────────────────────────────────────────────
 # Limites par route — format: "/chemin": [max_requetes, fenetre_secondes]
 # Mettre enabled: false pour désactiver en développement.
@@ -57,6 +72,7 @@ rate_limit:
 # Pour activer une fonction optionnelle, ajoutez sa ligne ET exportez la variable :
 #   ADMIN_USERNAME   (nom d'utilisateur de l'administrateur ; sans lui, il est dérivé de son adresse : admin@acme.test -> admin)
 #   ADMIN_TENANT_SLUG / ADMIN_TENANT_NAME / ADMIN_ROLE_NAME / USER_ROLE_NAME   (valeurs par défaut : section `seed:`)
+#   XAUTH_COOKIE_SECURE / XAUTH_COOKIE_SAMESITE / XAUTH_COOKIE_PATH   (défauts : section `cookies:`)
 #   JWT_PRIVATE_KEY_PATH / JWT_PUBLIC_KEY_PATH / JWT_ACCESS_EXPIRE_MINUTES / JWT_REFRESH_EXPIRE_DAYS   (défauts : section `jwt:`)
 #   OAUTH_GOOGLE_CLIENT_ID, OAUTH_GOOGLE_CLIENT_SECRET (idem GITHUB, DISCORD, MICROSOFT), OAUTH_TOKEN_KEY (clé Fernet), OAUTH_WEB_REDIRECT_ORIGINS
 env:

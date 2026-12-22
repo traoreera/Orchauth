@@ -11,25 +11,30 @@ logger = get_logger("xauth.password")
 
 from ..repositories.user import UserRepository
 from .auth.password import _check_password_policy, get_pwd_context
+from .auth.session import SessionService
 from .events import XAuthEvents
+from .token import TokenService
 
 _RESET_KEY_PREFIX = "xauth:pwd_reset:"
 _RESET_TTL = 1800  # 30 minutes
+_CHANGE_MARK = "change:"  # devant l'identifiant : le jeton vient du mot de passe PROVISOIRE, pas d'un e-mail
 
 
 class PasswordService:
-    def __init__(self, session: AsyncSession, cache: Any, events: XAuthEvents | None = None) -> None:
+    def __init__(self, session: AsyncSession, cache: Any, events: XAuthEvents | None = None, token_service: TokenService | None = None) -> None:
         self._session = session
         self._cache = cache
         self._events = events
+        self._token = token_service
 
     # ── Forgot password ───────────────────────────────────────────────────────
 
-    async def create_reset_token(self, email: str) -> str | None:
+    async def create_reset_token(self, email: str) -> tuple[str, str] | None:
         """
         Génère un token de reset et le stocke en cache (TTL 30min).
-        Retourne le token si l'email existe, None sinon — mais l'appelant
-        ne doit PAS révéler cette distinction à l'utilisateur (anti-énumération).
+        Retourne (token, adresse DU COMPTE) si l'email existe, None sinon — mais l'appelant
+        ne doit PAS révéler cette distinction à l'utilisateur (anti-énumération). C'est à
+        l'adresse du compte que le lien s'envoie, pas à celle qui a été tapée.
         """
         repo = UserRepository(self._session)
         user = await repo.get_by_email(email)
@@ -43,18 +48,19 @@ class PasswordService:
             ttl=_RESET_TTL,
         )
         if self._events:
-            await self._events.password_reset_requested(email=email)
-        logger.info("Password reset token created for %s", email)
-        return token
+            await self._events.password_reset_requested(email=user.email)
+        logger.info("Password reset token created for %s", user.email)
+        return token, user.email
 
     async def create_change_token(self, user: Any) -> str:
-        """Le jeton du PREMIER changement (mot de passe provisoire) : le même que celui d'un « mot de passe oublié » — même
-        cache, même durée, même usage unique par `reset_password` —, mais remis à qui vient de PROUVER le mot de passe
-        provisoire, pas envoyé par courriel. Sans cache il n'y a nulle part où le tenir : la connexion est refusée."""
+        """Le jeton du PREMIER changement (mot de passe provisoire) : comme celui d'un « mot de passe oublié » — même cache, même
+        durée, même usage unique par `reset_password` —, mais remis à qui vient de PROUVER le mot de passe provisoire, pas
+        envoyé par courriel. L'administrateur qui a créé le compte le connaît aussi : ce jeton est donc marqué, et ne vaut
+        plus rien dès que le compte a cessé d'être provisoire. Sans cache il n'y a nulle part où le tenir : la connexion est refusée."""
         if self._cache is None:
             raise ValueError("Changement de mot de passe indisponible")
         token = secrets.token_urlsafe(48)
-        await self._cache.set(f"{_RESET_KEY_PREFIX}{token}", user.id, ttl=_RESET_TTL)
+        await self._cache.set(f"{_RESET_KEY_PREFIX}{token}", f"{_CHANGE_MARK}{user.id}", ttl=_RESET_TTL)
         return token
 
     async def reset_password(
@@ -68,9 +74,10 @@ class PasswordService:
     ) -> str:
         """Valide le token de reset, change le mot de passe, retourne l'email du user."""
         key = f"{_RESET_KEY_PREFIX}{token}"
-        user_id = await self._cache.get(key)
-        if user_id is None:
+        held = await self._cache.get(key)
+        if held is None:
             raise ValueError("Token invalide ou expiré.")
+        user_id = held.removeprefix(_CHANGE_MARK)
 
         _check_password_policy(new_password, min_length, require_uppercase, require_digit)
 
@@ -78,6 +85,8 @@ class PasswordService:
         user = await repo.get(user_id)
         if user is None or not user.is_active:
             raise ValueError("Utilisateur introuvable ou inactif.")
+        if held != user_id and not user.must_change_password:  # il a déjà choisi le sien, ou il est entré par un fournisseur externe
+            raise ValueError("Token invalide ou expiré.")
         if user.must_change_password and user.hashed_password and get_pwd_context().verify(new_password, user.hashed_password):
             # « Changer » pour le même : le mot de passe provisoire, connu de qui a créé le compte, resterait le sien.
             raise ValueError("Choisissez un mot de passe différent du mot de passe provisoire.")
@@ -85,6 +94,9 @@ class PasswordService:
         user.hashed_password = get_pwd_context().hash(new_password)
         user.must_change_password = False  # il a choisi le sien : le provisoire n'existe plus
         await self._session.flush()
+        if self._token is not None:
+            # On réinitialise souvent parce qu'un autre s'est connecté : sa session ne doit pas survivre au nouveau mot de passe.
+            await SessionService(self._session, self._token, cache=self._cache).close_all(user.id)
 
         await self._cache.delete(key)
         if self._events:

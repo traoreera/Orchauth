@@ -25,22 +25,18 @@ class GitHubProvider(OAuthProvider):
             user_resp.raise_for_status()
             data = user_resp.json()
 
-            # L'email peut être null sur le profil — on cherche dans /user/emails
-            email = data.get("email")
-            if not email:
-                emails_resp = await client.get(
-                    "https://api.github.com/user/emails",
-                    headers=headers,
-                    timeout=10,
-                )
-                if emails_resp.status_code == 200:
-                    emails = emails_resp.json()
-                    primary = next(
-                        (e["email"] for e in emails if e.get("primary") and e.get("verified")),
-                        None,
-                    )
-                    email = primary or (emails[0]["email"] if emails else None)
+            # L'adresse du profil est ce que la personne affiche ; ce qu'elle a PROUVÉ est dans /user/emails.
+            emails_resp = await client.get(
+                "https://api.github.com/user/emails",
+                headers=headers,
+                timeout=10,
+            )
+            emails = emails_resp.json() if emails_resp.status_code == 200 else []
 
+        proved = [e["email"] for e in emails if e.get("verified")]
+        primary = next((e["email"] for e in emails if e.get("verified") and e.get("primary")), None)
+        shown = data.get("email")
+        email = shown if shown in proved else primary or next(iter(proved), None)
         if not email:
             raise ValueError("GitHub n'a pas retourné d'adresse email vérifiée.")
 
@@ -48,6 +44,7 @@ class GitHubProvider(OAuthProvider):
             provider=self.name,
             provider_user_id=str(data["id"]),
             email=email,
+            email_verified=True,
             name=data.get("name") or data.get("login"),
             avatar_url=data.get("avatar_url"),
             raw=data,

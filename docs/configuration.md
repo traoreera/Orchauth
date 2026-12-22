@@ -74,6 +74,25 @@ Surchargeable via env : `XAUTH_JWT_PRIVATE_KEY_PATH`, `XAUTH_JWT_PUBLIC_KEY_PATH
 
 ---
 
+### `cookies`
+
+Les cookies de session d'un client **web** (un client natif garde ses jetons dans le corps des requêtes).
+
+```yaml
+cookies:
+  secure: true       # défaut ; false = http sur une adresse du réseau local, jamais en production (averti au démarrage)
+  samesite: lax      # lax (défaut) | strict | none — none exige secure: true
+  # path: "/erp/app/auth"   # chemin du cookie de rafraîchissement ; déduit de l'adresse du plugin quand il est absent
+```
+
+Surchargeable via `XAUTH_COOKIE_SECURE`, `XAUTH_COOKIE_SAMESITE`, `XAUTH_COOKIE_PATH` (leur ligne dans `env:` ET la variable exportée). Une valeur
+invalide, ou un réglage inconnu, arrête le chargement du plugin avec son nom.
+
+Chrome et Firefox acceptent un cookie `Secure` sur `http://localhost` (Safari non). Un hôte ouvert en http par une adresse IP
+(`http://192.168.1.20:8000`) a besoin de `secure: false` : le navigateur jetterait sinon les cookies en silence.
+
+---
+
 ### `rate_limit`
 
 Configuration du middleware de rate limiting (voir [Rate Limiting](security/rate-limiting.md)).

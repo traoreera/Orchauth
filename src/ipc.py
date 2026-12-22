@@ -201,7 +201,7 @@ class IPCCommands(AutoDispatchMixin):
             async with self._db.session() as session:
                 from .repositories.user import TenantMemberRepository
                 member_repo = TenantMemberRepository(session)
-                membership = await member_repo.get_membership(payload.user_id, payload.tenant_id)
+                membership = await member_repo.get_active_membership(payload.user_id, payload.tenant_id)
                 if membership is None:
                     return ok(has_access=False, can_manage=False)
                 # Gérer la licence et choisir les modules de SON organisation est une opération
@@ -310,19 +310,20 @@ class IPCCommands(AutoDispatchMixin):
         from .repositories.user import TenantMemberRepository
         async with self._db.session() as sess:
             repo = TenantMemberRepository(sess)
-            users = await repo.get_members_of_tenant(payload.tenant_id)
-            logger.info(f"users: {users}, tenant_id: {payload.tenant_id}")
+            members = await repo.get_members_of_tenant(payload.tenant_id)
+        # Tous, désactivés compris (leur nom figure encore sur les documents) : `active` dit à qui l'on peut écrire ou confier quelque chose.
         return ok(users=[{
-            "id": user.user_id,
-            "email":user.user.email 
-            }for user in users])
+            "id": m.user_id,
+            "email": m.user.email,
+            "active": bool(m.user_tenant_status and m.user.is_active),
+        } for m in members])
 
 
     @action("xauth.notify")
     async def _ipc_notify(self, payload):
         """Une notification (la cloche du Desk) pour des membres d'une organisation, à la demande d'un plugin de confiance (`allowed_callers`).
 
-        Seuls les membres de `tenant_id` reçoivent : un identifiant qui n'en est pas membre est ignoré en silence (on ne dit pas qui existe ailleurs). Le texte est
+        Seuls les membres ACTIFS de `tenant_id` reçoivent (un titre de document n'a rien à faire chez qui est parti) : un autre identifiant est ignoré en silence (on ne dit pas qui existe ailleurs). Le texte est
         celui de l'appelant, le lien n'est suivi par le Desk que s'il commence par `#/` ou `https://` (même règle que `routes/notifications.py`).
         """
         from .models.notification import Notification
@@ -345,7 +346,11 @@ class IPCCommands(AutoDispatchMixin):
             return error("type invalide", code="invalid")
         try:
             async with self._db.session() as sess:
-                members = {m.user_id for m in await TenantMemberRepository(sess).get_members_of_tenant(tenant_id)}
+                members = {
+                    m.user_id
+                    for m in await TenantMemberRepository(sess).get_members_of_tenant(tenant_id)
+                    if m.user_tenant_status and m.user.is_active
+                }
                 targets = [u for u in dict.fromkeys(users) if u in members]
                 repo = NotificationRepository(sess)
                 for user_id in targets:
@@ -372,6 +377,7 @@ class IPCCommands(AutoDispatchMixin):
     async def _ipc_user_status(self, payload):
 
         from .repositories.user import TenantMemberRepository
+        from .services.rbac import PermissionService
         async with self._db.session() as sess:
             user = await TenantMemberRepository(sess).user_tenant_status(
                 tenant_id= payload.tenant_id,
@@ -381,6 +387,8 @@ class IPCCommands(AutoDispatchMixin):
             if not user or "error" in user:
                 return error(str(user.get("error", "not working failed")) if user else "not working failed", code="not_found")
             await sess.commit()
+            # Ses droits sont gardés 5 minutes en cache, lus AVANT l'appartenance : sans cela ils lui survivraient.
+            await PermissionService(sess, cache=self._cache)._invalidate_cache(payload.user_id, payload.tenant_id)
             return ok(**user)
 
     @action("xauth.organisation.list.tenant")

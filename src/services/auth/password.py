@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 _JTI_BLACKLIST_PREFIX = "xauth:jti_bl:"
+_VALID_AFTER_PREFIX = "xauth:valid_after:"  # + identifiant du compte : ses jetons d'accès émis avant cette seconde ne valent plus rien
 
 
 def _get_password_context():

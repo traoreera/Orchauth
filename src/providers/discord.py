@@ -33,6 +33,7 @@ class DiscordProvider(OAuthProvider):
             provider=self.name,
             provider_user_id=str(data["id"]),
             email=email,
+            email_verified=data.get("verified") is True,
             name=data.get("global_name") or data.get("username"),
             avatar_url=avatar,
             raw=data,
