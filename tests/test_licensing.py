@@ -73,26 +73,12 @@ async def test_the_subscription_of_one_organisation_does_not_open_another(sessio
     assert "caisse:cash_sale:write" not in await perms(session, uid, tid)
 
 
-async def test_the_filter_applies_after_the_cache(session):
-    """Le cache des droits garde la liste COMPLÈTE : un abonnement activé vaut dès la requête suivante, sans attendre son expiration."""
-
-    class Cache:
-        def __init__(self):
-            self.data = {}
-
-        async def get(self, key):
-            return self.data.get(key)
-
-        async def set(self, key, value, ex=None):
-            self.data[key] = value
-
-    cache = Cache()
+async def test_a_subscription_turned_on_counts_at_the_very_next_request(session):
+    """Les droits se recalculent à chaque requête (`test_permissions_per_request.py`) : un abonnement activé vaut dès la suivante."""
     uid, tid = await member(session)
-    assert "caisse:cash_sale:write" not in await PermissionService(session, cache=cache).get_permissions_for_user(uid, tid)
-    assert cache.data  # la liste complète est en cache…
-    assert "caisse:cash_sale:write" not in await PermissionService(session, cache=cache).get_permissions_for_user(uid, tid)  # …filtrée à la lecture
+    assert "caisse:cash_sale:write" not in await perms(session, uid, tid)
     await LicenseService(session).set(tid, "caisse", "active", None, None, "admin")
-    assert "caisse:cash_sale:write" in await PermissionService(session, cache=cache).get_permissions_for_user(uid, tid)
+    assert "caisse:cash_sale:write" in await perms(session, uid, tid)
 
 
 async def test_an_unknown_status_is_refused(session):
