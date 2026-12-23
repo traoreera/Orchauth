@@ -8,6 +8,7 @@ from xcore.kernel.api import AuthPayload, get_current_user
 
 from ..repositories.session import SessionRepository
 from ..services.auth import AuthenticationService, SessionService
+from ..services.auth.closed import ClosedTokens
 from ..services.token import TokenService
 from ..utils.cookies import SessionCookies
 from ..utils.http import get_client_ip
@@ -95,10 +96,7 @@ def sessions_router(db: Any, token_service: TokenService, cookies: SessionCookie
             if target.is_revoked:
                 raise HTTPException(status_code=400, detail="Session already revoked")
 
-            # Blacklister le JTI si présent
-            if cache and target.last_jti:
-                ttl = token_service.access_expire * 60 + 30
-                await cache.set(f"xauth:jti_bl:{target.last_jti}", "1", ttl=ttl)
+            await ClosedTokens(cache, token_service.access_expire).close(target.last_jti)
 
             target.is_revoked = True
             closed = {target.refresh_token}

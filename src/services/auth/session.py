@@ -12,7 +12,7 @@ from ...repositories.user import TenantMemberRepository
 from ..audit import AuditService
 from ..events import XAuthEvents
 from ..token import TokenService
-from .password import _JTI_BLACKLIST_PREFIX, _VALID_AFTER_PREFIX
+from .closed import ClosedTokens
 
 logger = get_logger(__name__)
 
@@ -29,6 +29,7 @@ class SessionService:
         self._token = token_service
         self._events = events
         self._cache = cache
+        self.closed = ClosedTokens(cache, token_service.access_expire)
 
     async def open_session(self, refresh_token: str) -> Session:
         """La session de ce jeton, si elle vaut encore quelque chose : ouverte, pas expirée, et d'un compte qui n'est pas suspendu. Le seul endroit où
@@ -118,11 +119,7 @@ class SessionService:
                 resource_id=session.id,
             )
             logger.info("User logged out: user=%s tenant=%s", session.user_id, session.tenant_id)
-            if self._cache and session.last_jti:
-                ttl = self._token.access_expire * 60 + 30
-                await self._cache.set(
-                    f"{_JTI_BLACKLIST_PREFIX}{session.last_jti}", "1", ttl=ttl
-                )
+            await self.closed.close(session.last_jti)
             session.is_revoked = True
             await self._session.flush()
             if self._events:
@@ -147,11 +144,8 @@ class SessionService:
         seconde reste bonne). Rend les jetons de rafraîchissement (hachés) des sessions fermées. L'appelant valide la transaction."""
         repo = SessionRepository(self._session)
         sessions = await repo.get_active_sessions_for_user(user_id)
-        if self._cache:
-            ttl = self._token.access_expire * 60 + 30
-            await self._cache.set(f"{_VALID_AFTER_PREFIX}{user_id}", str(int(datetime.now(tz=timezone.utc).timestamp())), ttl=ttl)
-            for s in sessions:
-                if s.last_jti:
-                    await self._cache.set(f"{_JTI_BLACKLIST_PREFIX}{s.last_jti}", "1", ttl=ttl)
+        await self.closed.close_account(user_id)
+        for s in sessions:
+            await self.closed.close(s.last_jti)
         await repo.revoke_all_for_user(user_id)
         return {s.refresh_token for s in sessions}

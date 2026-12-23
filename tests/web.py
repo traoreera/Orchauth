@@ -85,12 +85,12 @@ def write_keys(folder):
 
 
 @asynccontextmanager
-async def web_host(tmp_path, *, cookies=None, bus=None, access_minutes=10, refresh_days=3, prefix=PREFIX, root_path=""):
+async def web_host(tmp_path, *, cookies=None, bus=None, access_minutes=10, refresh_days=3, prefix=PREFIX, root_path="", cache=None):
     RateLimitPolicy.configure({"enabled": False})
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/xauth.db")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    db, cache = Db(async_sessionmaker(engine, expire_on_commit=False)), Cache()
+    db, cache = Db(async_sessionmaker(engine, expire_on_commit=False)), cache or Cache()
     tokens = TokenService(*write_keys(tmp_path), access_expire_minutes=access_minutes, refresh_expire_days=refresh_days)
     jar = SessionCookies(CookieSettings.read(cookies), tokens)
     register_auth_backend(XAuthBackend(tokens, db, cache))
@@ -135,6 +135,25 @@ async def login(host, user_id="alice", **body):
 
 def bearer(token):
     return {"Authorization": f"Bearer {token}"}
+
+
+PUBLIC = ("/login", "/logout", "/refresh")  # ce qu'un hôte déclare public pour xauth : on s'y présente sans jeton d'accès
+
+
+@asynccontextmanager
+async def xcore_host(tmp_path, **kw):
+    """Le même hôte derrière les DEUX portes d'xcore, comme en production : son `TenantMiddleware`, qui décode le jeton avant qu'aucune organisation ne soit
+    connue puis lie la requête à celle du jeton, et la route, qui le décode à son tour ; avec le cache qu'xcore remet à un plugin sous
+    `tenancy.isolate_cache`, qui range chaque clé sous l'organisation de la requête en cours."""
+    from xcore.configurations.sections import TenancyConfig
+    from xcore.kernel.tenancy import TenantMiddleware
+    from xcore.kernel.tenancy.services import TenantAwareCache
+
+    plain = Cache()
+    async with web_host(tmp_path, cache=TenantAwareCache(plain), **kw) as host:
+        host.app.add_middleware(TenantMiddleware, config=TenancyConfig(enabled=True, tenant_claim="tenant_id", public_paths=tuple(host.prefix + p for p in PUBLIC)))
+        host.stored = plain.data  # les clés telles qu'elles sont rangées, organisation comprise
+        yield host
 
 
 class Mute:

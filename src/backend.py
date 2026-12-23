@@ -6,7 +6,7 @@ from typing import Any
 from xcore.kernel.api.auth import AuthPayload
 from xcore.sdk import get_logger
 
-from .services.auth.password import _JTI_BLACKLIST_PREFIX, _VALID_AFTER_PREFIX
+from .services.auth.closed import ClosedTokens
 from .services.token import TokenService
 from .repositories.user import UserRepository
 
@@ -33,6 +33,7 @@ class XAuthBackend:
         self._token = token_service
         self._db = db
         self._cache = cache
+        self._closed = ClosedTokens(cache, token_service.access_expire)
 
     # ── Protocol AuthBackend ──────────────────────────────────────────────────
 
@@ -60,18 +61,12 @@ class XAuthBackend:
             return None
 
         user_id: str = claims["sub"]
-        jti = claims.get("jti")
-        if self._cache:
-            try:
-                if jti and await self._cache.get(f"{_JTI_BLACKLIST_PREFIX}{jti}"):  # sa session est fermée
-                    return None
-                # Toutes les sessions du compte ont été fermées depuis (`SessionService.close_all`).
-                valid_after = await self._cache.get(f"{_VALID_AFTER_PREFIX}{user_id}")
-                if valid_after and claims.get("iat", 0) < int(valid_after):
-                    return None
-            except Exception:
-                logger.exception("JTI blacklist cache check failed, rejecting token")
+        try:
+            if await self._closed.refuses(claims):  # sa session est fermée, ou toutes celles du compte (`SessionService.close_all`)
                 return None
+        except Exception:
+            logger.exception("JTI blacklist cache check failed, rejecting token")
+            return None
         tenant_id: str | None = claims.get("tenant_id")
         permissions: list[str] = []
 
