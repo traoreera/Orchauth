@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +17,6 @@ from ...repositories.user import TenantMemberRepository
 
 logger = get_logger("xauth.rbac.permissions")
 
-_PERM_CACHE_TTL = 300
 
 
 class PermissionService:
@@ -48,21 +46,15 @@ class PermissionService:
         scope_type: Optional[str] = None,
         scope_id: Optional[str] = None,
     ) -> list[str]:
-        scoped = scope_type is not None
-        cache_key = f"xauth:perms:{user_id}:{tenant_id}"
+        """Les permissions du membre dans cette organisation, RECALCULÉES à chaque appel, donc toujours exactes.
 
-        if self._cache and not scoped:
-            cached_permissions = None
-            try:
-                cached = await self._cache.get(cache_key)
-                if cached:
-                    cached_permissions = json.loads(cached)
-            except Exception:
-                pass
-            if cached_permissions is not None:
-                return await LicenseService(self._session).licensed(
-                    cached_permissions, tenant_id
-                )
+        Il y avait ici un cache de cinq minutes par utilisateur. Il n'a jamais servi : son écriture passait `ex=`, que le
+        cache d'xcore ne connaît pas (`ttl=`), et l'erreur était avalée. Chaque requête recalculait donc tout, en
+        construisant un objet par permission du rôle : 6 300 objets et 70 ms par requête sur une vraie installation.
+        Le « réparer » aurait été pire : rien ne le vidait quand un membre est désactivé ni quand un rôle global change,
+        et un droit retiré aurait tenu cinq minutes. On garde donc le calcul à chaque appel, et on le rend léger :
+        les noms des permissions des rôles se lisent en UNE instruction (`active_permission_names`)."""
+        scoped = scope_type is not None
 
         member_repo = TenantMemberRepository(self._session)
         membership = await member_repo.get_active_membership(user_id, tenant_id)
@@ -95,22 +87,9 @@ class PermissionService:
                 if mp.permission and mp.permission.active:
                     names.add(mp.permission.name)
 
-        for rid in role_ids:
-            role = await role_repo.get_with_permissions(rid)
-            if role is not None:
-                names.update(p.name for p in role.permissions if p.active)
+        names |= await role_repo.active_permission_names(role_ids)
 
-        permissions = sorted(names)
-
-        if self._cache and not scoped:
-            try:
-                await self._cache.set(
-                    cache_key, json.dumps(permissions), ex=_PERM_CACHE_TTL
-                )
-            except Exception:
-                pass
-
-        return await LicenseService(self._session).licensed(permissions, tenant_id)
+        return await LicenseService(self._session).licensed(sorted(names), tenant_id)
 
     async def has_permission(
         self,
@@ -193,6 +172,9 @@ class PermissionService:
         return True
 
     async def _invalidate_cache(self, user_id: str, tenant_id: str) -> None:
+        # Plus rien n'écrit cette clé (voir `get_permissions_for_user`) : on l'efface encore, pour une installation qui en garderait
+        # d'une version à cache persistant. Ne pas rétablir ce cache sans vider aussi à la désactivation d'un membre et au
+        # changement d'un rôle global : `tests/test_permissions_per_request.py` échouerait.
         if self._cache:
             cache_key = f"xauth:perms:{user_id}:{tenant_id}"
             try:
