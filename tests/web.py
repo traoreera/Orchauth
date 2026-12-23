@@ -110,7 +110,7 @@ async def web_host(tmp_path, *, cookies=None, bus=None, access_minutes=10, refre
     app.include_router(plugin, prefix=prefix)
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://erp.test") as client:
-            yield SimpleNamespace(client=client, db=db, cache=cache, tokens=tokens, bus=bus, sent=sent, prefix=prefix, app=app)
+            yield SimpleNamespace(client=client, db=db, cache=cache, tokens=tokens, bus=bus, sent=sent, prefix=prefix, app=app, engine=engine)
     finally:
         unregister_auth_backend()
         RateLimitPolicy.configure(None)
