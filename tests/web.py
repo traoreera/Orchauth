@@ -23,6 +23,7 @@ from src.models import Base, Permission, Role, Tenant, TenantMember, User
 from src.routes import account_router, auth_router, invites_router, mfa_router, password_router, rbac_router, sessions_router, tenants_router
 from src.services.auth import get_pwd_context
 from src.services.token import TokenService
+from src.utils.cache import account_wide
 from src.utils.cookies import CookieSettings, SessionCookies
 from src.utils.rate_limit import RateLimitPolicy
 
@@ -91,6 +92,7 @@ async def web_host(tmp_path, *, cookies=None, bus=None, access_minutes=10, refre
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     db, cache = Db(async_sessionmaker(engine, expire_on_commit=False)), cache or Cache()
+    cache = account_wide(cache)  # comme `main.py` : les pièces d'xauth reçoivent un cache commun à toutes les organisations
     tokens = TokenService(*write_keys(tmp_path), access_expire_minutes=access_minutes, refresh_expire_days=refresh_days)
     jar = SessionCookies(CookieSettings.read(cookies), tokens)
     register_auth_backend(XAuthBackend(tokens, db, cache))
@@ -137,7 +139,7 @@ def bearer(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-PUBLIC = ("/login", "/logout", "/refresh")  # ce qu'un hôte déclare public pour xauth : on s'y présente sans jeton d'accès
+PUBLIC = ("/login", "/logout", "/refresh", "/password/forgot", "/password/reset")  # ce qu'un hôte déclare public pour xauth : on s'y présente sans jeton d'accès
 
 
 @asynccontextmanager

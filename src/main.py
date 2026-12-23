@@ -35,6 +35,7 @@ from .services.email.mailer import LogMailer
 from .services.events import TENANT_CREATED, XAuthEvents
 from .services.rbac import PluginGrantService
 from .services.seed import build_seed_cfg, run_seed
+from .utils.cache import account_wide
 from .utils.cookies import CookieSettings, SessionCookies
 from .utils.db_upgrade import add_missing_columns
 from .utils.rate_limit import RateLimitPolicy
@@ -65,7 +66,7 @@ class Plugin(IPCCommands, IamCommands, AutoDispatchMixin, TrustedBase):
         RateLimitPolicy.configure(cfg.get("rate_limit"))  # `enabled: false` (développement, tests) ou des bornes par route : voir plugin.yaml
 
         db = self.get_service("db")
-        cache = self.get_service("cache")
+        cache = account_wide(self.get_service("cache"))  # ce qu'xauth y garde parle d'un compte, jamais d'une organisation : utils/cache.py
         await self._initialize_tables(db)
 
         self._db = db

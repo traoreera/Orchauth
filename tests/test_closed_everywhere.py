@@ -10,7 +10,8 @@ from datetime import datetime, timedelta
 import pytest
 from xcore.kernel.tenancy import _current_tenant_id
 
-from src.services.auth.closed import EVERYWHERE, ClosedTokens
+from src.services.auth.closed import ClosedTokens
+from src.utils.cache import EVERYWHERE
 from tests.web import add_user, bearer, login, xcore_host
 
 FIRST_DOOR = {"error": "authentication_required", "detail": "Authentification requise."}  # ce que répond le middleware d'xcore, avant toute route
