@@ -16,6 +16,7 @@ from typing import Any, Callable
 from fastapi import HTTPException, Request, status
 from xcore.sdk import get_logger
 
+from .cache import account_wide
 from .http import get_client_ip
 
 logger = get_logger("xauth.ratelimit")
@@ -41,7 +42,7 @@ class RateLimitPolicy:
 
 class RateLimiter:
     def __init__(self, cache: Any, max_calls: int, period: int) -> None:
-        self._cache = cache
+        self._cache = account_wide(cache)  # une adresse se compte une fois, quelle que soit l'organisation du jeton qu'elle présente
         self._max_calls = max_calls
         self._period = period
 
